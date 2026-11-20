@@ -676,7 +676,7 @@ class RequestManager:
         ]
         return {"content": data}, 200
 
-    def query_statistics(self, request):
+    def query_statistics(self, request) -> tuple[dict, int]:
         payload = request.get_json(silent=True)
         res = self._json_check(payload)
         if res:
@@ -870,14 +870,14 @@ class RequestManager:
             return self.not_found(f"no bookmark for ID {bookmark_id!r}")
         return {}, 202
 
-    def export_archive(self, request):
+    def export_archive(self, request) -> tuple[dict, int]:
         payload = request.get_json(silent=True)
         to_archive = "ALL"
         if payload:
             res = self._json_check(payload)
             if res: return res
             try:
-                to_archive = _type_checked_get(payload, "archive", str, None)
+                to_archive = _type_checked_get(payload, "archive", str, to_archive)
             except(KeyError, TypeError) as e:
                 return self.bad_request(str(e))
 
@@ -889,7 +889,7 @@ class RequestManager:
             case 404:
                 return self.not_found("The provided archive option was not found as a snapshot-id")
             case 200:
-                return ({"res": tmp_archive}, status) 
+                return ({"res": tmp_archive, "option": to_archive}, status) 
             case _:
                 return self.internal_server_error("Encountered unexpected error producing the zip archive!")
 
