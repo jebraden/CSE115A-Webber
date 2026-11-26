@@ -352,12 +352,6 @@ class RequestManager:
         return (resp, 200)
 
     def get_file_info(self, file_id: str) -> tuple[dict, int]:
-<<<<<<< HEAD
-=======
-        db = self.db
-        db.row_factory = sqlite3.Row
-
->>>>>>> 8b165d3 (fix type annotations and add test for empty payload)
         row = None
         try:
             with self.db:
@@ -881,12 +875,23 @@ class RequestManager:
         to_archive = "ALL"
         if payload:
             res = self._json_check(payload)
+<<<<<<< HEAD
             if res: return res
             try:
                 to_archive = _type_checked_get(payload, "archive", str, to_archive)
             except(KeyError, TypeError) as e:
                 return self.bad_request(str(e))
 
+=======
+            if res: 
+                return res
+            raw_to_archive = payload.get("archive", None)
+            if raw_to_archive is None:
+                return self.bad_request("export_archive expects request body to contain 'archive: <export-type>' if non-empty body is provided")
+            if not isinstance(raw_to_archive, str):
+                return self.bad_request("export_archive expects the archive field (if provided) to be a string")
+            to_archive = raw_to_archive
+>>>>>>> c78352b (Add explicit error message for non-empty incorrect request bodyw)
 
         tmp_archive, status = self._gen_temp_archive(to_archive)
         match status:
