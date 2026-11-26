@@ -352,6 +352,12 @@ class RequestManager:
         return (resp, 200)
 
     def get_file_info(self, file_id: str) -> tuple[dict, int]:
+<<<<<<< HEAD
+=======
+        db = self.db
+        db.row_factory = sqlite3.Row
+
+>>>>>>> 8b165d3 (fix type annotations and add test for empty payload)
         row = None
         try:
             with self.db:
@@ -1042,6 +1048,7 @@ class RequestManager:
         conditions.append(f"{sql_name} REGEXP ?")
         values.append(raw_pattern)
 
+
     def _file_from_row(self, row: dict) -> tuple[dict, int]:
         file_id = row["id"]
         disk_path = row["on_disk_path"]
@@ -1114,7 +1121,7 @@ class RequestManager:
             "hosts": hosts,
         }
 
-    def _gen_temp_archive(self, to_archive: str) -> (BinaryIO, int):
+    def _gen_temp_archive(self, to_archive: str) -> tuple[BinaryIO, int]:
         """
             Callers must eventually close the returned TempFile,
             or propogate that responsibility
