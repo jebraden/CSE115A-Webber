@@ -215,6 +215,7 @@ QToolTip { background: #f8f8f6; color: #292929; border: 1px solid #cececa; borde
      </layout>
     </item>
     <item>
+<<<<<<< HEAD
      <widget class="QWidget" name="capturePanel" native="true">
       <property name="enabled">
        <bool>true</bool>
@@ -558,11 +559,38 @@ QToolTip { background: #f8f8f6; color: #292929; border: 1px solid #cececa; borde
              <number>12</number>
             </property>
             <item>
-             <widget class="QLabel" name="archiveHeading">
-              <property name="text">
-               <string>Archives</string>
+            </widget>
+             <layout class="QHBoxLayout" name="horizontalLayout">
+              <property name="spacing">
+               <number>200</number>
               </property>
-             </widget>
+              <property name="leftMargin">
+               <number>20</number>
+              </property>
+              <property name="topMargin">
+               <number>20</number>
+              </property>
+              <property name="rightMargin">
+               <number>20</number>
+              </property>
+              <property name="bottomMargin">
+               <number>20</number>
+              </property>
+              <item>
+               <widget class="QLabel" name="archiveHeading">
+                <property name="text">
+                 <string>Archives</string>
+                </property>
+               </widget>
+              </item>
+              <item>
+               <widget class="QPushButton" name="exportButton">
+                <property name="text">
+                 <string>PushButton</string>
+                </property>
+               </widget>
+              </item>
+             </layout>
             </item>
             <item>
              <widget class="QLabel" name="archiveCount">
