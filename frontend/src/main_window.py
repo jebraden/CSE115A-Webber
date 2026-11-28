@@ -240,7 +240,7 @@ class MainWindow(QMainWindow):
         self.retry_search_button = QPushButton("Retry search", u.archivePanel)
         self.retry_search_button.clicked.connect(self.search)
         self.retry_search_button.hide()
-        u.archivePanel.layout().insertWidget(2, self.retry_search_button)
+        u.archivePanel.layout().insertWidget(3, self.retry_search_button)
         self.capture_progress = QProgressBar(u.capturePanel)
         self.capture_progress.setRange(0, 0)
         self.capture_progress.hide()
@@ -575,9 +575,10 @@ class MainWindow(QMainWindow):
         self._bookmark_debounce.stop()
         self._invalidate_bookmark_search()
         query = self.ui.bookmarkSearch.text().strip()
-        self._bookmark_search_request = self._start_task()
+        # TODO write
 
     def _bookmark_search_error(self, request_id, failure):
+        # TODO write
         pass
 
     def search(self, *_):

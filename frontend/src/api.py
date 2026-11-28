@@ -374,6 +374,20 @@ class StatisticsLimitsResponse(StrictNamedTuple):
     last_snapshot: Timespec | None
 
 
+class BookmarkInfoResponse(StrictNamedTuple):
+    # echo back BOOKMARK_ID
+    id: str
+
+    # the bookmark's name
+    name: str
+
+    # the ID of the snapshot the bookmark points to
+    snapshot_id: str | None = None
+
+    # the ID of the file the bookmark points to
+    file_id: str | None = None
+
+
 ###########
 # The API #
 ###########
@@ -794,3 +808,60 @@ class WebberAPI:
             "DELETE", "/bookmarks/" + safe_id, ContentType.EMPTY
         )
         self._check_status_code(resp, 202)
+
+    async def get_bookmark_info(
+        self, bookmark_id: str
+    ) -> BookmarkInfoResponse:
+        """Get information about a bookmark.
+
+        Arguments:
+        bookmark_id -- the ID of the bookmark to query
+
+        Returns: information about the bookmark
+        """
+        safe_id = urllib.parse.quote(bookmark_id, safe="")
+        resp = await self._request(
+            "GET", "/bookmarks/" + safe_id, ContentType.EMPTY
+        )
+        body = self._body_json(resp, 200)
+        try:
+            return BookmarkInfoResponse(**body)
+        except Exception as e:
+            raise BadResponseError(body) from e
+
+    async def update_bookmark(
+        self,
+        bookmark_id: str,
+        *,
+        name: Optional[str] = None,
+        snapshot_id: Optional[str] = None,
+        file_id: Optional[str] = None,
+    ) -> BookmarkInfoResponse:
+        """Edit a bookmark.
+
+        Only provided (not None) fields will be updates. Other fields are not
+        changed. The API enforces that only one of snapshot_id or file_id may
+        be passed.
+
+        Arguments:
+        bookmark_id -- the ID of the bookmark to update
+        name -- the new name of the bookmark
+        snapshot_id -- the new snapshot the bookmark should point at
+        file_id -- the new file the bookmark should point at
+
+        Returns: the updated bookmark information
+        """
+        safe_id = urllib.parse.quote(bookmark_id, safe="")
+        resp = await self._request(
+            "POST",
+            "/bookmarks/" + safe_id,
+            ContentType.JSON,
+            self._remove_none_values(
+                {"name": name, "snapshot_id": snapshot_id, "file_id": file_id}
+            ),
+        )
+        body = self._body_json(resp, 200)
+        try:
+            return BookmarkInfoResponse(**body)
+        except Exception as e:
+            raise BadResponseError(body) from e

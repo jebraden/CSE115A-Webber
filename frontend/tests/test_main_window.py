@@ -1,4 +1,5 @@
 """Central-shell interaction tests; Chromium itself is tested by a GUI smoke run."""
+
 from datetime import datetime, timezone
 from pathlib import Path
 import pytest
@@ -31,11 +32,19 @@ def window(app, monkeypatch, tmp_path):
     html = tmp_path / "page.html"
     html.write_text("<h1>Saved page</h1>")
     snapshots = [
-        Snapshot("valid", "https://example.org/", datetime.now(timezone.utc), html),
-        Snapshot("missing", "https://missing.example/", datetime.now(timezone.utc)),
+        Snapshot(
+            "valid", "https://example.org/", datetime.now(timezone.utc), html
+        ),
+        Snapshot(
+            "missing", "https://missing.example/", datetime.now(timezone.utc)
+        ),
     ]
-    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
-    win = main_window.MainWindow(MockSnapshotService(snapshots), demo=True, settings=settings)
+    settings = QSettings(
+        str(tmp_path / "settings.ini"), QSettings.Format.IniFormat
+    )
+    win = main_window.MainWindow(
+        MockSnapshotService(snapshots), demo=True, settings=settings
+    )
     until(app, lambda: win._search_request is None)
     yield win
     win.close()
@@ -46,7 +55,10 @@ def select(window, snapshot_id):
     for i, snapshot in enumerate(window._snapshots):
         if snapshot.id == snapshot_id:
             window.ui.snapshotList.setCurrentRow(i)
-            until(QApplication.instance(), lambda: not window._tabs[snapshot_id].get("loading"))
+            until(
+                QApplication.instance(),
+                lambda: not window._tabs[snapshot_id].get("loading"),
+            )
             return
     raise AssertionError(snapshot_id)
 
@@ -134,7 +146,9 @@ def test_appearance_changes_persist_without_losing_archive(window):
     assert window.ui.rawHtml.toPlainText() == html
     window.ui.archivesButton.click()
     assert window.ui.viewerStack.currentWidget() is window.ui.rawPage
-    restored = main_window.MainWindow(MockSnapshotService([]), settings=window.settings)
+    restored = main_window.MainWindow(
+        MockSnapshotService([]), settings=window.settings
+    )
     try:
         assert restored.theme == "dark"
         restored.ui.lightModeButton.click()
@@ -173,18 +187,25 @@ def test_viewing_settings_reach_current_and_new_windows_and_restore(window):
     window.ui.fontCombo.setCurrentText("Serif")
     window.open_in_window(window._snapshot)
     popup = window._windows["valid"]
-    assert popup.centralWidget().viewing_preferences == window.viewing_preferences
+    assert (
+        popup.centralWidget().viewing_preferences == window.viewing_preferences
+    )
     window.ui.lineSpacingCombo.setCurrentText("Comfortable")
-    assert popup.centralWidget().viewing_preferences["spacing"] == "Comfortable"
+    assert (
+        popup.centralWidget().viewing_preferences["spacing"] == "Comfortable"
+    )
     assert window.viewer.viewing_preferences["text_size"] == "18 pt"
     assert window.ui.rawHtml.toPlainText() == original
     assert window._snapshot.local_path.read_text() == original
-    restored = main_window.MainWindow(MockSnapshotService([]), settings=window.settings)
+    restored = main_window.MainWindow(
+        MockSnapshotService([]), settings=window.settings
+    )
     try:
         assert restored.ui.pageZoomInput.value() == 125
         assert restored.ui.fontCombo.currentText() == "Serif"
         restored.ui.resetSettingsButton.click()
         from frontend.src.viewing import DEFAULTS
+
         assert restored.viewer.viewing_preferences == DEFAULTS
     finally:
         restored.close()
@@ -192,7 +213,13 @@ def test_viewing_settings_reach_current_and_new_windows_and_restore(window):
 
 def test_corrupt_viewing_settings_fall_back_to_defaults():
     from frontend.src.viewing import normalize_preferences, DEFAULTS
-    assert normalize_preferences({"zoom": "bad", "font": "unknown", "text_size": -1}) == DEFAULTS
+
+    assert (
+        normalize_preferences(
+            {"zoom": "bad", "font": "unknown", "text_size": -1}
+        )
+        == DEFAULTS
+    )
 
 
 def test_numeric_point_size_is_saved_and_reset(window):
@@ -206,7 +233,9 @@ def test_numeric_point_size_is_saved_and_reset(window):
     assert spin.value() == 12
 
 
-def test_reset_all_settings_restores_theme_and_viewing_in_existing_windows(window):
+def test_reset_all_settings_restores_theme_and_viewing_in_existing_windows(
+    window,
+):
     select(window, "valid")
     window.open_in_window(window._snapshot)
     window.ui.darkModeButton.click()
@@ -216,13 +245,19 @@ def test_reset_all_settings_restores_theme_and_viewing_in_existing_windows(windo
     window.ui.lineSpacingCombo.setCurrentText("Comfortable")
     window.ui.resetSettingsButton.click()
     from frontend.src.viewing import DEFAULTS
+
     assert window.theme == "light"
     assert window.settings.value("appearance/theme") == "light"
     assert window.viewing_preferences == DEFAULTS
-    assert window._windows["valid"].centralWidget().viewing_preferences == DEFAULTS
+    assert (
+        window._windows["valid"].centralWidget().viewing_preferences
+        == DEFAULTS
+    )
     assert window._snapshot.id == "valid"
     for combo in (window.ui.fontCombo, window.ui.lineSpacingCombo):
-        assert "Original" not in [combo.itemText(i) for i in range(combo.count())]
+        assert "Original" not in [
+            combo.itemText(i) for i in range(combo.count())
+        ]
 
 
 def test_numeric_steppers_and_limits(window):
@@ -270,14 +305,14 @@ def test_sidebar_toggle_preserves_archive_and_restores_width(window):
     source = window.ui.rawHtml.toPlainText()
     window.ui.sidebarToggle.click()
     QApplication.instance().processEvents()
-    assert window.ui.archivePanel.isHidden()
+    assert window.ui.sidebar.isHidden()
     assert window.ui.sidebarToggle.isVisible()
     assert window._snapshot.id == "valid"
     assert window.ui.rawHtml.toPlainText() == source
     assert window.ui.viewerStack.currentWidget() is window.ui.webPage
     window.ui.sidebarToggle.click()
     QApplication.instance().processEvents()
-    assert not window.ui.archivePanel.isHidden()
+    assert not window.ui.sidebar.isHidden()
     assert abs(window.ui.workspaceSplitter.sizes()[0] - before) < 3
     assert window.ui.snapshotList.currentRow() >= 0
 
@@ -298,7 +333,10 @@ def test_tabs_keep_independent_viewers_and_content_modes(window):
     window.open_in_tab(window._snapshot)
     assert window.tab_bar.count() == 2
     window.ui.textSizeInput.setValue(18)
-    assert all(tab["viewer"].viewing_preferences["text_size"] == "18 pt" for tab in window._tabs.values())
+    assert all(
+        tab["viewer"].viewing_preferences["text_size"] == "18 pt"
+        for tab in window._tabs.values()
+    )
 
 
 def test_tab_closing_and_reordering_preserve_identity(window):
@@ -324,6 +362,7 @@ def test_tab_close_icon_is_centered_and_closes_correct_tab_after_move(window):
     from frontend.src.main_window import _TabCloseButton
     from PySide6.QtWidgets import QTabBar
     from PySide6.QtCore import QEvent
+
     window.show()
     select(window, "valid")
     select(window, "missing")
@@ -334,6 +373,7 @@ def test_tab_close_icon_is_centered_and_closes_correct_tab_after_move(window):
     assert abs(button.geometry().center().y() - host.rect().center().y()) <= 1
     from PySide6.QtGui import QEnterEvent
     from PySide6.QtCore import QPointF
+
     button.enterEvent(QEnterEvent(QPointF(), QPointF(), QPointF()))
     assert button.graphicsEffect().isEnabled()
     button.leaveEvent(QEvent(QEvent.Type.Leave))

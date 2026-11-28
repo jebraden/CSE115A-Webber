@@ -582,12 +582,9 @@ QToolTip { background: #f8f8f6; color: #292929; border: 1px solid #cececa; borde
             <item>
              <widget class="QStackedWidget" name="sidebarStack">
               <property name="currentIndex">
-               <number>1</number>
+               <number>0</number>
               </property>
               <widget class="QWidget" name="sidebarArchivesPage">
-               <property name="enabled">
-                <bool>false</bool>
-               </property>
                <layout class="QHBoxLayout" name="horizontalLayout_2">
                 <item>
                  <widget class="QWidget" name="archivePanel" native="true">
@@ -643,6 +640,9 @@ QToolTip { background: #f8f8f6; color: #292929; border: 1px solid #cececa; borde
                </layout>
               </widget>
               <widget class="QWidget" name="sidebarBookmarksPage">
+               <property name="enabled">
+                <bool>true</bool>
+               </property>
                <layout class="QVBoxLayout" name="verticalLayout_2">
                 <item>
                  <widget class="QLabel" name="bookmarkCount">
