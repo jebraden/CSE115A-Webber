@@ -17,7 +17,8 @@ from .async_support import until
 
 
 def test_stopped_backend_message_gives_a_recovery_action():
-    from frontend.src.integration_errors import BackendUnavailable, error_text
+    from frontend.src.integration_errors import error_text
+    from frontend.src.backend import BackendUnavailable
 
     assert "Restart Webber" in error_text(BackendUnavailable())
 

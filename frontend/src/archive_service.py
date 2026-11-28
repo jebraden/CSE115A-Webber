@@ -11,6 +11,7 @@ import httpx
 from .api import APIError, WebberAPI
 from .archive_document import ArchiveDocument
 from .archive_list.service import Snapshot
+from .backend import BackendUnavailable
 from .integration_errors import InvalidArchiveResponse
 
 
@@ -30,7 +31,9 @@ class ArchiveService:
 
     async def _ready(self):
         if self.wait_ready is not None:
-            await self.wait_ready()
+            result = await self.wait_ready()
+            if isinstance(result, BackendUnavailable):
+                raise BackendUnavailable()
 
     async def _network(self, method, *args):
         await self._ready()

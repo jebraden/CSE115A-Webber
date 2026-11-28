@@ -19,8 +19,7 @@ from PySide6.QtWidgets import QApplication
 
 from frontend.src.archive_service import ArchiveService
 from frontend.src.main_window import MainWindow
-from frontend.src.runtime import BackendRuntime
-from frontend.src.backend import WebberBackend
+from frontend.src.backend import WebberBackend, Ready
 
 
 @pytest.mark.skipif(
@@ -79,149 +78,148 @@ def test_2_2_1_capture_search_offline_view_and_restart(tmp_path, monkeypatch):
         thread = Thread(target=origin.serve_forever, daemon=True)
         thread.start()
         origin_url = f"http://127.0.0.1:{origin.server_port}/page.html"
-        runtime = BackendRuntime()
-        runtime.start()
-        service = ArchiveService(
-            runtime.base_url, wait_ready=runtime.wait_ready
-        )
-        window = MainWindow(
-            service,
-            create_snapshot=service.create_snapshot,
-            debounce_ms=10,
-            settings=QSettings(
-                str(tmp_path / "settings.ini"), QSettings.Format.IniFormat
-            ),
-        )
-        window.show()
+        async with WebberBackend(False) as result:
+            assert isinstance(result, Ready)
+            backend = result.backend
+            service = ArchiveService(backend.base_url)
+            window = MainWindow(
+                service,
+                create_snapshot=service.create_snapshot,
+                debounce_ms=10,
+                settings=QSettings(
+                    str(tmp_path / "settings.ini"), QSettings.Format.IniFormat
+                ),
+            )
+            window.show()
 
-        async def until(predicate, timeout=15):
-            deadline = time.monotonic() + timeout
-            while not predicate():
-                if time.monotonic() >= deadline:
-                    raise AssertionError(
-                        "Integration timed out: "
-                        + window.ui.captureStatus.text()
-                        + " / "
-                        + window.statusBar().currentMessage()
+            async def until(predicate, timeout=15):
+                deadline = time.monotonic() + timeout
+                while not predicate():
+                    if time.monotonic() >= deadline:
+                        raise AssertionError(
+                            "Integration timed out: "
+                            + window.ui.captureStatus.text()
+                            + " / "
+                            + window.statusBar().currentMessage()
+                        )
+                    await asyncio.sleep(0.01)
+
+            async def javascript(script):
+                values = []
+                window.viewer.page().runJavaScript(
+                    script, lambda value: values.append(value)
+                )
+                await until(lambda: bool(values))
+                return values[0]
+
+            ticks = []
+            heartbeat = QTimer()
+            heartbeat.timeout.connect(lambda: ticks.append(1))
+            heartbeat.start(10)
+            try:
+                await until(lambda: window._search_request is None)
+                assert not window.retry_search_button.isVisible()
+                assert window.ui.snapshotList.count() == 0
+                window.ui.urlInput.setText("ucsc.edu")
+                window.request_capture()
+                await until(lambda: window._capture_request is None)
+                assert "http" in window.ui.captureStatus.text()
+                assert window.ui.urlInput.text() == "ucsc.edu"
+                window.ui.urlInput.setText(origin_url)
+                before = len(ticks)
+                window.request_capture()
+                await until(
+                    lambda: window._capture_request is None, timeout=90
+                )
+                assert "Page saved" in window.ui.captureStatus.text()
+                assert len(ticks) - before > 20
+                await until(lambda: window.ui.snapshotList.count() == 1)
+                with sqlite3.connect(tmp_path / "archives/archive.db") as db:
+                    assert (
+                        db.execute(
+                            "SELECT count(*) FROM snapshots"
+                        ).fetchone()[0]
+                        == 1
                     )
-                await asyncio.sleep(0.01)
-
-        async def javascript(script):
-            values = []
-            window.viewer.page().runJavaScript(
-                script, lambda value: values.append(value)
-            )
-            await until(lambda: bool(values))
-            return values[0]
-
-        ticks = []
-        heartbeat = QTimer()
-        heartbeat.timeout.connect(lambda: ticks.append(1))
-        heartbeat.start(10)
-        try:
-            await until(lambda: window._search_request is None)
-            assert not window.retry_search_button.isVisible()
-            assert window.ui.snapshotList.count() == 0
-            window.ui.urlInput.setText("ucsc.edu")
-            window.request_capture()
-            await until(lambda: window._capture_request is None)
-            assert "http" in window.ui.captureStatus.text()
-            assert window.ui.urlInput.text() == "ucsc.edu"
-            window.ui.urlInput.setText(origin_url)
-            before = len(ticks)
-            window.request_capture()
-            await until(lambda: window._capture_request is None, timeout=90)
-            assert "Page saved" in window.ui.captureStatus.text()
-            assert len(ticks) - before > 20
-            await until(lambda: window.ui.snapshotList.count() == 1)
-            with sqlite3.connect(tmp_path / "archives/archive.db") as db:
+                    assert (
+                        db.execute("SELECT count(*) FROM files").fetchone()[0]
+                        >= 3
+                    )
+                # The original server is unavailable for all subsequent viewing.
+                await asyncio.to_thread(origin.shutdown)
+                origin.server_close()
+                thread.join(3)
+                window.ui.searchInput.setText("PAGE.HTML")
+                await until(
+                    lambda: window._search_request is None
+                    and not window._debounce.isActive()
+                )
+                assert window.ui.snapshotList.count() == 1
+                window.ui.snapshotList.setCurrentRow(0)
+                viewer = window.viewer
+                page_loads = []
+                viewer.loadFinished.connect(
+                    lambda ok: page_loads.append((viewer.url(), ok))
+                )
+                await until(
+                    lambda: window._snapshot is not None
+                    and window._tabs[window._snapshot.id]["available"]
+                )
+                document = window._tabs[window._snapshot.id]["document"]
+                await until(lambda: (QUrl(document.url), True) in page_loads)
+                deadline = time.monotonic() + 15
+                while (
+                    await javascript(
+                        'document.querySelector("#picture")?.naturalWidth || 0'
+                    )
+                    != 64
+                ):
+                    assert time.monotonic() < deadline
+                    await asyncio.sleep(0.05)
                 assert (
-                    db.execute("SELECT count(*) FROM snapshots").fetchone()[0]
-                    == 1
+                    await javascript(
+                        'document.querySelector("#title").textContent'
+                    )
+                    == "Integration Archive"
                 )
                 assert (
-                    db.execute("SELECT count(*) FROM files").fetchone()[0] >= 3
+                    await javascript(
+                        'getComputedStyle(document.querySelector("#title")).color'
+                    )
+                    == "rgb(23, 89, 121)"
                 )
-            # The original server is unavailable for all subsequent viewing.
-            await asyncio.to_thread(origin.shutdown)
-            origin.server_close()
-            thread.join(3)
-            window.ui.searchInput.setText("PAGE.HTML")
-            await until(
-                lambda: window._search_request is None
-                and not window._debounce.isActive()
-            )
-            assert window.ui.snapshotList.count() == 1
-            window.ui.snapshotList.setCurrentRow(0)
-            viewer = window.viewer
-            page_loads = []
-            viewer.loadFinished.connect(
-                lambda ok: page_loads.append((viewer.url(), ok))
-            )
-            await until(
-                lambda: window._snapshot is not None
-                and window._tabs[window._snapshot.id]["available"]
-            )
-            document = window._tabs[window._snapshot.id]["document"]
-            await until(lambda: (QUrl(document.url), True) in page_loads)
-            deadline = time.monotonic() + 15
-            while (
-                await javascript(
-                    'document.querySelector("#picture")?.naturalWidth || 0'
+                window.ui.rawButton.click()
+                assert (
+                    window.ui.rawHtml.toPlainText()
+                    == window._tabs[window._snapshot.id]["document"].source
                 )
-                != 64
-            ):
-                assert time.monotonic() < deadline
-                await asyncio.sleep(0.05)
-            assert (
-                await javascript(
-                    'document.querySelector("#title").textContent'
-                )
-                == "Integration Archive"
-            )
-            assert (
-                await javascript(
-                    'getComputedStyle(document.querySelector("#title")).color'
-                )
-                == "rgb(23, 89, 121)"
-            )
-            window.ui.rawButton.click()
-            assert (
-                window.ui.rawHtml.toPlainText()
-                == window._tabs[window._snapshot.id]["document"].source
-            )
-            assert "Integration Archive" in window.ui.rawHtml.toPlainText()
-            window.open_in_window(window._snapshot)
-            assert len(window._windows) == 1
-            screenshot = os.environ.get("WEBBER_E2E_SCREENSHOT")
-            if screenshot:
-                window.ui.pageButton.click()
-                window.ui.savePageButton.setChecked(False)
-                await asyncio.sleep(0.3)
-                assert window.grab().save(screenshot)
-        finally:
-            heartbeat.stop()
-            window.close()
-            await asyncio.sleep(
-                0
-            )  # deliver cancelled UI tasks before loop shutdown
-            await asyncio.to_thread(runtime.stop)
-            await asyncio.to_thread(origin.shutdown)
-            origin.server_close()
-        assert not runtime.backend.running
-        restarted = BackendRuntime()
-        restarted.start()
-        persisted = ArchiveService(
-            restarted.base_url, wait_ready=restarted.wait_ready
-        )
-        try:
-            snapshots = await persisted.search_snapshots("page.html")
-            assert len(snapshots) == 1
-            document = await persisted.load_archive(snapshots[0])
-            assert "Integration Archive" in document.source
-        finally:
-            persisted.close()
-            await asyncio.to_thread(restarted.stop)
+                assert "Integration Archive" in window.ui.rawHtml.toPlainText()
+                window.open_in_window(window._snapshot)
+                assert len(window._windows) == 1
+                screenshot = os.environ.get("WEBBER_E2E_SCREENSHOT")
+                if screenshot:
+                    window.ui.pageButton.click()
+                    window.ui.savePageButton.setChecked(False)
+                    await asyncio.sleep(0.3)
+                    assert window.grab().save(screenshot)
+            finally:
+                heartbeat.stop()
+                window.close()
+                await asyncio.sleep(
+                    0
+                )  # deliver cancelled UI tasks before loop shutdown
+        assert not backend.running
+        async with WebberBackend(False) as result:
+            assert isinstance(result, Ready)
+            restarted = result.backend
+            persisted = ArchiveService(restarted.base_url)
+            try:
+                snapshots = await persisted.search_snapshots("page.html")
+                assert len(snapshots) == 1
+                document = await persisted.load_archive(snapshots[0])
+                assert "Integration Archive" in document.source
+            finally:
+                persisted.close()
 
     failures = []
     completed = []
