@@ -12,7 +12,6 @@ class Snapshot:
     url: str
     archived_at: datetime
     local_path: Path | None = None
-    favicon_path: Path | None = None
 
 
 class SnapshotService(Protocol):
@@ -25,15 +24,14 @@ class SnapshotService(Protocol):
         ...
 
 
-_ASSETS = Path(__file__).resolve().parent / "assets"
 # Locate bundled sample HTML relative to this file, independent of
 # the directory from which the application is launched.
 _DEMO = Path(__file__).resolve().parents[3] / "demo"
 
 MOCK_SNAPSHOTS = (
-    Snapshot("demo-001", "https://www.ucsc.edu/", datetime(2026, 10, 14, 16, 30, tzinfo=timezone.utc), favicon_path=_ASSETS / "ucsc.ico"),
-    Snapshot("demo-002", "https://docs.python.org/3/", datetime(2026, 10, 15, 9, 15, tzinfo=timezone.utc), favicon_path=_ASSETS / "python.svg"),
-    Snapshot("demo-003", "https://www.ucsc.edu/", datetime(2026, 10, 16, 10, 0, tzinfo=timezone.utc), favicon_path=_ASSETS / "ucsc.ico"),
+    Snapshot("demo-001", "https://www.ucsc.edu/", datetime(2026, 10, 14, 16, 30, tzinfo=timezone.utc)),
+    Snapshot("demo-002", "https://docs.python.org/3/", datetime(2026, 10, 15, 9, 15, tzinfo=timezone.utc)),
+    Snapshot("demo-003", "https://www.ucsc.edu/", datetime(2026, 10, 16, 10, 0, tzinfo=timezone.utc)),
     # Use sample HTML to demonstrate the list-to-viewer connection.
     # This file is not an actual capture of the example.org URL.
     Snapshot(
@@ -49,7 +47,7 @@ MOCK_SNAPSHOTS = (
 # websites. Keep the original service fixtures unchanged for contract tests.
 UI_DEMO_SNAPSHOTS = tuple(
     Snapshot(s.id, s.url, s.archived_at,
-             s.local_path or _DEMO / "samples" / filename, s.favicon_path)
+             s.local_path or _DEMO / "samples" / filename)
     for s, filename in zip(MOCK_SNAPSHOTS, ("article.html", "reference.html", "gallery.html", "article.html"))
 ) + (
     Snapshot("sample-article", "https://garden.example/field-notes", datetime(2026, 10, 30, 19, 30, tzinfo=timezone.utc), local_path=_DEMO / "samples/article.html"),

@@ -2,10 +2,8 @@
 
 import logging
 from datetime import timezone
-from pathlib import Path
 
-from PySide6.QtCore import QSize, Signal
-from PySide6.QtGui import QIcon, QPixmap
+from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QAbstractItemView, QHeaderView, QLabel, QLineEdit, QMainWindow,
     QPushButton, QHBoxLayout, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
@@ -24,7 +22,6 @@ class ArchiveWindow(QMainWindow):
         super().__init__()
         self._service = service
         self._snapshots = []
-        self._default_icon = QIcon(str(Path(__file__).parent / "assets" / "webpage.svg"))
         self.setWindowTitle("Webber — Archived Webpages")
         self.resize(920, 480)
         self.setMinimumSize(620, 320)
@@ -52,7 +49,6 @@ class ArchiveWindow(QMainWindow):
         layout.addLayout(search_row)
         layout.addWidget(QLabel("Snapshots"))
         self.table = QTableWidget(0, 3)
-        self.table.setIconSize(QSize(20, 20))
         self.table.setHorizontalHeaderLabels(["URL", "Archived at (UTC)", "ID"])
         self.table.setAccessibleName("Snapshot list")
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -106,8 +102,6 @@ class ArchiveWindow(QMainWindow):
         for row, values in enumerate(rows):
             for column, value in enumerate(values):
                 item = QTableWidgetItem(value)
-                if column == 0:
-                    item.setIcon(self._snapshot_icon(snapshots[row].favicon_path))
                 item.setToolTip(value)
                 self.table.setItem(row, column, item)
         if rows:
@@ -116,14 +110,6 @@ class ArchiveWindow(QMainWindow):
             self.status.setText("No snapshots match this URL. Try another search or clear the search field.")
         else:
             self.status.setText("No archived webpages yet.")
-
-    def _snapshot_icon(self, path: Path | None) -> QIcon:
-        # Only read archived local icons; browsing the list never contacts a site.
-        if path is not None and path.is_file():
-            pixmap = QPixmap(str(path))
-            if not pixmap.isNull():
-                return QIcon(pixmap)
-        return self._default_icon
 
     def _request_snapshot(self, row: int, column: int):
         if 0 <= row < len(self._snapshots):

@@ -18,7 +18,7 @@ from PySide6.QtCore import (
     QSettings,
     QTimer,
 )
-from PySide6.QtGui import QKeySequence, QShortcut, QIcon, QColor, QPixmap
+from PySide6.QtGui import QKeySequence, QShortcut, QIcon, QColor
 from PySide6.QtUiTools import QUiLoader
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -617,15 +617,7 @@ class MainWindow(QMainWindow):
         u.snapshotList.blockSignals(True)
         u.snapshotList.clear()
         self._snapshots = list(result.snapshots)
-        fallback = QIcon(
-            str(
-                Path(__file__).parent
-                / "archive_list"
-                / "assets"
-                / "webpage.svg"
-            )
-        )
-        for snapshot, image in zip(self._snapshots, result.icons):
+        for snapshot in self._snapshots:
             date = snapshot.archived_at.astimezone().strftime(
                 "%b %d, %Y · %I:%M %p"
             )
@@ -633,11 +625,6 @@ class MainWindow(QMainWindow):
                 f"{snapshot.url}\n{date}\nID: {snapshot.id}"
             )
             item.setData(Qt.ItemDataRole.UserRole, snapshot)
-            item.setIcon(
-                QIcon(QPixmap.fromImage(image))
-                if not image.isNull()
-                else fallback
-            )
             item.setToolTip(f"{snapshot.url}\n{date}\nID: {snapshot.id}")
             item.setSizeHint(QSize(230, 96))
             u.snapshotList.addItem(item)

@@ -8,6 +8,7 @@ from .viewing import DEFAULTS, normalize_preferences, reading_script
 
 class ArchivePage(QWebEnginePage):
     """Navigation stays in the selected local copy instead of visiting live links."""
+
     allowed_origin = None
 
     def acceptNavigationRequest(self, url, kind, is_main_frame):
@@ -43,8 +44,9 @@ class ArchiveViewer(QWebEngineView):
         script.setRunsOnSubFrames(True)
         script.setSourceCode(source)
         scripts.insert(script)
-        self.page().runJavaScript(source, QWebEngineScript.ScriptWorldId.ApplicationWorld)
-
+        self.page().runJavaScript(
+            source, QWebEngineScript.ScriptWorldId.ApplicationWorld
+        )
 
     def open_archive(self, file_path: str):
         """
@@ -54,9 +56,7 @@ class ArchiveViewer(QWebEngineView):
         path = Path(file_path).resolve()
 
         if not path.is_file():
-            raise FileNotFoundError(
-                f"Archive not found: {path}"
-            )
+            raise FileNotFoundError(f"Archive not found: {path}")
 
         url = QUrl.fromLocalFile(str(path))
 
@@ -66,5 +66,9 @@ class ArchiveViewer(QWebEngineView):
         target = QUrl(url)
         if target.scheme() not in ("http", "https") or not target.host():
             raise ValueError("Invalid local archive address")
-        self.page().allowed_origin = (target.scheme(), target.host(), target.port())
+        self.page().allowed_origin = (
+            target.scheme(),
+            target.host(),
+            target.port(),
+        )
         self.load(target)
