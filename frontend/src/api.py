@@ -15,8 +15,11 @@ from .util.convpath import convert_object
 from copy import deepcopy
 from enum import Enum
 import urllib.parse
+import re
 
 from PySide6.QtCore import QDateTime
+
+EXPORT_FILENAME_PATTERN = r'filename="?([^";]+)'
 
 
 def _to_json(obj: Any) -> str:
@@ -710,6 +713,14 @@ class WebberAPI:
         except Exception as e:
             raise BadResponseError(resp.text) from e
 
+
+    def _parse_filename(self, content_disposition: str) -> str | None: # just saw you can do that
+        match = re.search(EXPORT_FILENAME_PATTERN, content_disposition)
+
+        if not match: 
+            return None
+        return match.group(1)
+
     async def export_archive(self, export_options="ALL") -> ExportArchiveResponse:
         """ Make a request to the /snapshots/export endpoint
         Arguments: 
@@ -717,7 +728,7 @@ class WebberAPI:
         
         Returns: ExportArchiveResponse consisting of the filename and bytes in the response
         """
-        resp = await self._rquest(
+        resp = await self._request(
             "POST",
             "/snapshots/export",
             ContentType.JSON,
@@ -726,16 +737,20 @@ class WebberAPI:
 
         self._check_status_code(resp, 200)
 
-        name = resp.headers.get("Content-Disposition", None)
+        name_header = resp.headers.get("Content-Disposition", "")
+        name = self._parse_filename(name_header)
         file_dat = resp.content
 
         if not isinstance(name, str) or not isinstance(file_dat, bytes):
             raise BadResponseError("Did not recieve filename and/or file data in response!")
+
+
 
         return ExportArchiveResponse(
             filename=name,
             file_dat=file_dat
         )
 
-        
+
+
 

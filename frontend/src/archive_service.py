@@ -120,8 +120,8 @@ class ArchiveService:
             raise APIError(response.status_code, response.text)
         return ArchiveDocument(response.text, url=self.base_url.rstrip("/") + page.url)
 
-    async def export_archive(self, options: str) -> str:
-        return await self._network("_export_archive", url)
+    async def export_archive(self, options: str, destination: str) -> str:
+        return await self._network("_export_archive", options, destination)
 
     async def _export_archive(self, api, options: str, destination: str) -> str:
         # probably correct to allow errors to float up

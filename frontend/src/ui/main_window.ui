@@ -215,7 +215,6 @@ QToolTip { background: #f8f8f6; color: #292929; border: 1px solid #cececa; borde
      </layout>
     </item>
     <item>
-<<<<<<< HEAD
      <widget class="QWidget" name="capturePanel" native="true">
       <property name="enabled">
        <bool>true</bool>
@@ -559,10 +558,9 @@ QToolTip { background: #f8f8f6; color: #292929; border: 1px solid #cececa; borde
              <number>12</number>
             </property>
             <item>
-            </widget>
              <layout class="QHBoxLayout" name="horizontalLayout">
               <property name="spacing">
-               <number>200</number>
+               <number>150</number>
               </property>
               <property name="leftMargin">
                <number>20</number>
@@ -586,7 +584,7 @@ QToolTip { background: #f8f8f6; color: #292929; border: 1px solid #cececa; borde
               <item>
                <widget class="QPushButton" name="exportButton">
                 <property name="text">
-                 <string>PushButton</string>
+                 <string>Export Archives</string>
                 </property>
                </widget>
               </item>
@@ -738,6 +736,19 @@ QToolTip { background: #f8f8f6; color: #292929; border: 1px solid #cececa; borde
                </spacer>
               </item>
               <item>
+               <widget class="QPushButton" name="exportSnapButton">
+                <property name="text">
+                 <string>Export Snapshot</string>
+                </property>
+                <property name="checkable">
+                 <bool>false</bool>
+                </property>
+                <property name="flat">
+                 <bool>false</bool>
+                </property>
+               </widget>
+              </item>
+              <item>
                <widget class="QPushButton" name="pageButton">
                 <property name="text">
                  <string>Page</string>
@@ -852,7 +863,7 @@ QToolTip { background: #f8f8f6; color: #292929; border: 1px solid #cececa; borde
                  <string>Offline copy</string>
                 </property>
                 <property name="alignment">
-                 <set>Qt::AlignmentFlag::AlignRight|Qt::AlignmentFlag::AlignVCenter</set>
+                 <set>Qt::AlignmentFlag::AlignRight|Qt::AlignmentFlag::AlignTrailing|Qt::AlignmentFlag::AlignVCenter</set>
                 </property>
                </widget>
               </item>
@@ -982,6 +993,14 @@ QToolTip { background: #f8f8f6; color: #292929; border: 1px solid #cececa; borde
            <bool>true</bool>
           </property>
           <widget class="QWidget" name="settingsContents">
+           <property name="geometry">
+            <rect>
+             <x>0</x>
+             <y>0</y>
+             <width>359</width>
+             <height>492</height>
+            </rect>
+           </property>
            <layout class="QVBoxLayout" name="settingsLayout">
             <property name="spacing">
              <number>12</number>
@@ -1068,10 +1087,10 @@ QToolTip { background: #f8f8f6; color: #292929; border: 1px solid #cececa; borde
                <enum>QFormLayout::FieldGrowthPolicy::FieldsStayAtSizeHint</enum>
               </property>
               <property name="labelAlignment">
-               <set>Qt::AlignmentFlag::AlignLeft|Qt::AlignmentFlag::AlignVCenter</set>
+               <set>Qt::AlignmentFlag::AlignLeading|Qt::AlignmentFlag::AlignLeft|Qt::AlignmentFlag::AlignVCenter</set>
               </property>
               <property name="formAlignment">
-               <set>Qt::AlignmentFlag::AlignLeft|Qt::AlignmentFlag::AlignTop</set>
+               <set>Qt::AlignmentFlag::AlignLeading|Qt::AlignmentFlag::AlignLeft|Qt::AlignmentFlag::AlignTop</set>
               </property>
               <property name="horizontalSpacing">
                <number>24</number>
