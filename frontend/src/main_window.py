@@ -271,6 +271,7 @@ class MainWindow(QMainWindow):
         u.exportSnapButton.clicked.connect(
             lambda: self.open_file_browser_dialog(self.current_snapshot())
         )
+        self.exportSnapButton = u.exportSnapButton
 
         self.popout = QToolButton(u.snapshotList.viewport())
         self.popout.setText("↗")
