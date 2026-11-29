@@ -265,8 +265,6 @@ class WebberBackend(AsyncContextManager[WaitResult]):
 
     def _wait_ready(self) -> WaitResult:
         """Synchronous implementation of wait_ready."""
-        if self.state == State.RUNNING:
-            return Ready(self)
         deadline = time.monotonic() + 12
         with httpx.Client(timeout=1, trust_env=False) as client:
             while time.monotonic() < deadline:
@@ -281,15 +279,16 @@ class WebberBackend(AsyncContextManager[WaitResult]):
                         response.status_code == 200
                         and response.json().get("status") == "ok"
                     ):
-                        self._state = State.RUNNING
-                        return Ready()
+                        return Ready(self)
                 except (httpx.RequestError, ValueError):
                     pass
                 time.sleep(0.1)
         return BackendUnavailable()
 
     def build_arguments(self) -> list[str]:
-        """Build backend launch arguments; subclasses may extend the returned list."""
+        """Build backend launch arguments; subclasses may extend the returned
+        list.
+        """
         ppid = os.getpid()
         out: list[str] = [
             sys.executable,
@@ -394,7 +393,8 @@ class WebberBackend(AsyncContextManager[WaitResult]):
     def stop(self):
         """Stop the backend gracefully.
 
-        Sends SIGTERM (or CTRL_BREAK_EVENT on Windows) and waits for the process to exit.
+        Sends SIGTERM (or CTRL_BREAK_EVENT on Windows) and waits for the
+        process to exit.
         This method is idempotent: safe to call multiple times.
         """
         with self._stop_lock:
@@ -415,9 +415,11 @@ class WebberBackend(AsyncContextManager[WaitResult]):
         self.join(timeout=2)
 
     def shutdown(self):
-        """Stop the backend, waiting for graceful shutdown and escalating to kill if needed.
+        """Stop the backend, waiting for graceful shutdown and escalating to
+        kill if needed.
 
-        Sends SIGTERM, waits up to 2 seconds, then escalates to SIGKILL if needed.
+        Sends SIGTERM, waits up to 2 seconds, then escalates to SIGKILL if
+        needed.
         This method is idempotent: safe to call multiple times.
         """
         self.stop()
@@ -436,7 +438,9 @@ class WebberBackend(AsyncContextManager[WaitResult]):
         await asyncio.to_thread(self.shutdown)
 
     async def __aenter__(self) -> WaitResult:
-        """Async context manager entry - starts the backend and waits for readiness."""
+        """Async context manager entry - starts the backend and waits for
+        readiness.
+        """
         return await self.astart()
 
     async def __aexit__(
