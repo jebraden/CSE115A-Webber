@@ -234,11 +234,25 @@ class MainWindow(QMainWindow):
         u.urlInput.returnPressed.connect(self.request_capture)
         u.searchInput.textChanged.connect(self._schedule_search)
         u.searchInput.returnPressed.connect(self.search)
-        self.retry_search_button = QPushButton("Retry search", u.archivePanel)
+        self.retry_search_button = QPushButton(
+            "Retry search", u.sidebarArchivesPage
+        )
         self.retry_search_button.clicked.connect(self.search)
         self.retry_search_button.hide()
-        u.archivePanel.layout().insertWidget(3, self.retry_search_button)
-        self.capture_progress = QProgressBar(u.capturePanel)
+        u.sidebarArchivesPage.layout().insertWidget(
+            2, self.retry_search_button
+        )
+        self.retry_bookmark_search_button = QPushButton(
+            "Retry search", u.sidebarBookmarksPage
+        )
+        self.retry_bookmark_search_button.clicked.connect(
+            self.search_bookmarks
+        )
+        self.retry_bookmark_search_button.hide()
+        self.ui.sidebarBookmarksPage.layout().insertWidget(
+            2, self.retry_bookmark_search_button
+        )
+        self.capture_progress = QProgressBar(u.sidebarArchivesPage)
         self.capture_progress.setRange(0, 0)
         self.capture_progress.hide()
         u.capturePanel.layout().addWidget(self.capture_progress)
@@ -329,6 +343,7 @@ class MainWindow(QMainWindow):
         u.resetSettingsButton.clicked.connect(self.reset_all_settings)
         self.update_viewing_preferences(persist=False)
         self.search()
+        self.search_bookmarks()
 
     def _start_task(self, coroutine, on_result, on_error):
         task = asyncio.get_event_loop().create_task(coroutine)
@@ -564,17 +579,62 @@ class MainWindow(QMainWindow):
             self._bookmark_search_request = None
         self.ui.bookmarkList.setEnabled(False)
 
+    def _schedule_bookmark_search(self):
+        self._invalidate_bookmark_search()
+        self.ui.bookmarkCount.setText("Searching…")
+        self._bookmark_debounce.start()
+
     def search_bookmarks(self, *_):
         if self._closed:
             return
         self._bookmark_debounce.stop()
         self._invalidate_bookmark_search()
+        self.retry_bookmark_search_button.hide()
+        self.ui.bookmarkCount.setText("Searching…")
         query = self.ui.bookmarkSearch.text().strip()
-        # TODO write
+        self._bookmark_search_request = self._start_task(
+            self._service.search_bookmarks(query),
+            self._bookmark_search_result,
+            self._bookmark_search_error,
+        )
 
     def _bookmark_search_error(self, request_id, failure):
-        # TODO write
-        pass
+        if self._closed or request_id != self._bookmark_search_request:
+            return
+        self._bookmark_search_request = None
+        self._bookmarks = []
+        self.ui.bookmarkList.clear()
+        self.ui.bookmarkList.setEnabled(True)
+        self.ui.bookmarkCount.setText("Could not load bookmarks")
+        self.retry_bookmark_search_button.show()
+        self.statusBar().showMessage(error_text(failure))
+        logger.debug("Bookmark search failed", exc_info=failure)
+
+    def _bookmark_search_result(self, request_id, bookmarks):
+        if self._closed or request_id != self._bookmark_search_request:
+            return
+        self._bookmark_search_request = None
+        u = self.ui
+        u.bookmarkList.blockSignals(True)
+        u.bookmarkList.clear()
+        self._bookmarks = bookmarks
+        for bookmark in self._bookmarks:
+            target = (
+                f"Snapshot: {bookmark.snapshot_id}"
+                if bookmark.snapshot_id
+                else f"File: {bookmark.file_id}"
+            )
+            text = f"{bookmark.name}\n{target}\nID: {bookmark.id}"
+            item = QListWidgetItem(text)
+            item.setData(Qt.ItemDataRole.UserRole, bookmark)
+            item.setToolTip(text)
+            item.setSizeHint(QSize(230, 80))
+            u.bookmarkList.addItem(item)
+        count = len(self._bookmarks)
+        u.bookmarkCount.setText(f"{count} bookmark{'s' if count != 1 else ''}")
+        u.bookmarkList.blockSignals(False)
+        u.bookmarkList.setEnabled(True)
+        self.statusBar().clearMessage()
 
     def search(self, *_):
         if self._closed:

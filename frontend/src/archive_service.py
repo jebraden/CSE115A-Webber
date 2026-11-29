@@ -37,6 +37,23 @@ class Snapshot:
 
 
 @dataclass(frozen=True)
+class Bookmark:
+    """A bookmark pointing to a snapshot or file.
+
+    Attributes:
+        id: Unique identifier for this bookmark
+        name: The bookmark's display name
+        snapshot_id: Optional ID of the snapshot this bookmark points to
+        file_id: Optional ID of the file this bookmark points to
+    """
+
+    id: str
+    name: str
+    snapshot_id: Optional[str] = None
+    file_id: Optional[str] = None
+
+
+@dataclass(frozen=True)
 class ArchiveDocument:
     source: str
     local_path: Path | None = None
@@ -116,6 +133,25 @@ UI_DEMO_SNAPSHOTS: tuple[Snapshot, ...] = tuple(
     ),
 )
 
+# Demo bookmarks for UI development and testing, referencing DEMO_SNAPSHOTS
+DEMO_BOOKMARKS: tuple[Bookmark, ...] = (
+    Bookmark(
+        id="demo-bm-001",
+        name="UCSC Homepage",
+        snapshot_id="demo-001",
+    ),
+    Bookmark(
+        id="demo-bm-002",
+        name="Python Documentation",
+        snapshot_id="demo-002",
+    ),
+    Bookmark(
+        id="demo-bm-003",
+        name="Web Archives Article",
+        snapshot_id="demo-004",
+    ),
+)
+
 
 class MockArchiveService:
     """In-memory archive service for demo mode and testing.
@@ -124,10 +160,139 @@ class MockArchiveService:
     snapshot list by URL substring match (case-insensitive).
     """
 
-    def __init__(self, snapshots: Optional[Sequence[Snapshot]] = None):
+    def __init__(
+        self,
+        snapshots: Optional[Sequence[Snapshot]] = None,
+        bookmarks: Optional[Sequence[Bookmark]] = None,
+    ):
         self._snapshots = (
             tuple(snapshots) if snapshots is not None else DEMO_SNAPSHOTS
         )
+        self._bookmarks: dict[str, Bookmark] = {}
+        # Populate with initial bookmarks (default to DEMO_BOOKMARKS if None)
+        initial_bookmarks = (
+            tuple(bookmarks) if bookmarks is not None else DEMO_BOOKMARKS
+        )
+        for bookmark in initial_bookmarks:
+            self._bookmarks[bookmark.id] = bookmark
+        self._bookmark_counter = len(self._bookmarks)
+
+    async def search_bookmarks(self, query: str) -> list[Bookmark]:
+        """Return bookmarks matching the query, sorted by name.
+
+        Matching is case-insensitive substring search on the name.
+        Blank query returns all bookmarks.
+        """
+        needle = query.strip().casefold()
+        matches = [
+            b for b in self._bookmarks.values() if needle in b.name.casefold()
+        ]
+        return sorted(matches, key=lambda b: b.name.casefold())
+
+    async def create_bookmark(
+        self,
+        name: str,
+        *,
+        snapshot_id: Optional[str] = None,
+        file_id: Optional[str] = None,
+    ) -> str:
+        """Create a new bookmark.
+
+        Args:
+            name: The bookmark's display name
+            snapshot_id: Optional ID of the snapshot to point to
+            file_id: Optional ID of the file to point to
+
+        Returns:
+            The ID of the newly created bookmark
+
+        Raises:
+            ValueError: If neither snapshot_id nor file_id is provided
+        """
+        if snapshot_id is None and file_id is None:
+            raise ValueError("A bookmark must point to a snapshot or file.")
+        self._bookmark_counter += 1
+        bookmark_id = f"bookmark-{self._bookmark_counter:03d}"
+        bookmark = Bookmark(
+            id=bookmark_id,
+            name=name,
+            snapshot_id=snapshot_id,
+            file_id=file_id,
+        )
+        self._bookmarks[bookmark_id] = bookmark
+        return bookmark_id
+
+    async def get_bookmark_info(self, bookmark_id: str) -> Bookmark:
+        """Get information about a specific bookmark.
+
+        Args:
+            bookmark_id: The ID of the bookmark
+
+        Returns:
+            The Bookmark object
+
+        Raises:
+            FileNotFoundError: If the bookmark does not exist
+        """
+        if bookmark_id not in self._bookmarks:
+            raise FileNotFoundError(f"Bookmark not found: {bookmark_id}")
+        return self._bookmarks[bookmark_id]
+
+    async def delete_bookmark(self, bookmark_id: str) -> None:
+        """Delete a bookmark.
+
+        Args:
+            bookmark_id: The ID of the bookmark to delete
+
+        Raises:
+            FileNotFoundError: If the bookmark does not exist
+        """
+        if bookmark_id not in self._bookmarks:
+            raise FileNotFoundError(f"Bookmark not found: {bookmark_id}")
+        del self._bookmarks[bookmark_id]
+
+    async def update_bookmark(
+        self,
+        bookmark_id: str,
+        *,
+        name: Optional[str] = None,
+        snapshot_id: Optional[str] = None,
+        file_id: Optional[str] = None,
+    ) -> Bookmark:
+        """Update a bookmark's fields.
+
+        Args:
+            bookmark_id: The ID of the bookmark to update
+            name: New name (None to keep current)
+            snapshot_id: New snapshot ID (None to keep current)
+            file_id: New file ID (None to keep current)
+
+        Returns:
+            The updated Bookmark object
+
+        Raises:
+            FileNotFoundError: If the bookmark does not exist
+            ValueError: If both snapshot_id and file_id are provided
+        """
+        if bookmark_id not in self._bookmarks:
+            raise FileNotFoundError(f"Bookmark not found: {bookmark_id}")
+        if snapshot_id is not None and file_id is not None:
+            raise ValueError(
+                "A bookmark can only point to a snapshot or file, not both."
+            )
+        bookmark = self._bookmarks[bookmark_id]
+        updated = Bookmark(
+            id=bookmark.id,
+            name=name if name is not None else bookmark.name,
+            snapshot_id=(
+                snapshot_id
+                if snapshot_id is not None
+                else bookmark.snapshot_id
+            ),
+            file_id=file_id if file_id is not None else bookmark.file_id,
+        )
+        self._bookmarks[bookmark_id] = updated
+        return updated
 
     async def search_snapshots(self, query: str) -> list[Snapshot]:
         """Return snapshots matching the query, newest first.
@@ -256,6 +421,106 @@ class ArchiveService:
         """
         return await self._network("_create_snapshot", url, crawl)
 
+    async def search_bookmarks(self, query: str) -> list[Bookmark]:
+        """Search for bookmarks matching the query.
+
+        Performs a case-insensitive literal substring search against bookmark names.
+        Returns bookmarks sorted by name ascending.
+
+        Args:
+            query: Search string (name substring to match)
+
+        Returns:
+            List of matching Bookmark objects
+
+        Raises:
+            APIError: On HTTP errors from the backend
+            InvalidArchiveResponse: If the backend returns malformed data
+        """
+        return await self._network("_search_bookmarks", query)
+
+    async def create_bookmark(
+        self,
+        name: str,
+        *,
+        snapshot_id: Optional[str] = None,
+        file_id: Optional[str] = None,
+    ) -> str:
+        """Create a new bookmark pointing to a snapshot or file.
+
+        Args:
+            name: The bookmark's display name
+            snapshot_id: Optional ID of the snapshot this bookmark points to
+            file_id: Optional ID of the file this bookmark points to
+
+        Returns:
+            The ID of the newly created bookmark
+
+        Raises:
+            APIError: On HTTP errors from the backend
+            ValueError: If both snapshot_id and file_id are provided
+        """
+        return await self._network(
+            "_create_bookmark", name, snapshot_id, file_id
+        )
+
+    async def get_bookmark_info(self, bookmark_id: str) -> Bookmark:
+        """Get information about a specific bookmark.
+
+        Args:
+            bookmark_id: The ID of the bookmark to query
+
+        Returns:
+            Bookmark with id, name, snapshot_id, and file_id
+
+        Raises:
+            APIError: On HTTP errors from the backend
+            InvalidArchiveResponse: If the bookmark structure is invalid
+        """
+        return await self._network("_get_bookmark_info", bookmark_id)
+
+    async def delete_bookmark(self, bookmark_id: str) -> None:
+        """Delete a bookmark.
+
+        Args:
+            bookmark_id: The ID of the bookmark to delete
+
+        Raises:
+            APIError: On HTTP errors from the backend
+        """
+        await self._network("_delete_bookmark", bookmark_id)
+
+    async def update_bookmark(
+        self,
+        bookmark_id: str,
+        *,
+        name: Optional[str] = None,
+        snapshot_id: Optional[str] = None,
+        file_id: Optional[str] = None,
+    ) -> Bookmark:
+        """Update a bookmark's fields.
+
+        Only provided (not None) fields will be updated. Other fields are not
+        changed. The API enforces that only one of snapshot_id or file_id may
+        be passed.
+
+        Args:
+            bookmark_id: The ID of the bookmark to update
+            name: The new name of the bookmark
+            snapshot_id: The new snapshot the bookmark should point at
+            file_id: The new file the bookmark should point at
+
+        Returns:
+            The updated Bookmark object
+
+        Raises:
+            APIError: On HTTP errors from the backend
+            InvalidArchiveResponse: If the bookmark structure is invalid
+        """
+        return await self._network(
+            "_update_bookmark", bookmark_id, name, snapshot_id, file_id
+        )
+
     async def load_archive(self, snapshot: Snapshot) -> ArchiveDocument:
         """Load the archived HTML content for a snapshot.
 
@@ -317,6 +582,92 @@ class ArchiveService:
     ) -> str:
         """Internal method: create snapshot using the provided API client."""
         return await api.create_snapshot(url, "GET", crawl=crawl)
+
+    async def _search_bookmarks(self, api, query: str) -> list[Bookmark]:
+        """Internal method: search bookmarks using the provided API client."""
+        # The UI promises literal, case-insensitive substrings. The backend
+        # accepts a regex; escape user input before crossing that boundary.
+        pattern = "(?i)" + re.escape(query.strip())
+        ids = await api.search_bookmarks(name=pattern)
+
+        bookmarks = []
+        for bookmark_id in ids:
+            try:
+                info = await api.get_bookmark_info(bookmark_id)
+            except APIError as error:
+                if error.code == 404:
+                    # Another request may have deleted this bookmark
+                    continue
+                raise
+            bookmarks.append(
+                Bookmark(
+                    id=info.id,
+                    name=info.name,
+                    snapshot_id=info.snapshot_id,
+                    file_id=info.file_id,
+                )
+            )
+
+        return sorted(
+            bookmarks,
+            key=lambda b: (b.name.casefold(), b.id),
+        )
+
+    async def _create_bookmark(
+        self,
+        api,
+        name: str,
+        snapshot_id: Optional[str],
+        file_id: Optional[str],
+    ) -> str:
+        """Internal method: create bookmark using the provided API client."""
+        if snapshot_id is not None and file_id is not None:
+            raise ValueError(
+                "A bookmark can only point to a snapshot or file, not both."
+            )
+        return await api.create_bookmark(
+            name, snapshot_id=snapshot_id, file_id=file_id
+        )
+
+    async def _get_bookmark_info(self, api, bookmark_id: str) -> Bookmark:
+        """Internal method: get bookmark info using the provided API client."""
+        info = await api.get_bookmark_info(bookmark_id)
+        return Bookmark(
+            id=info.id,
+            name=info.name,
+            snapshot_id=info.snapshot_id,
+            file_id=info.file_id,
+        )
+
+    async def _delete_bookmark(self, api, bookmark_id: str) -> None:
+        """Internal method: delete bookmark using the provided API client."""
+        await api.delete_bookmark(bookmark_id)
+
+    async def _update_bookmark(
+        self,
+        api,
+        bookmark_id: str,
+        name: Optional[str],
+        snapshot_id: Optional[str],
+        file_id: Optional[str],
+    ) -> Bookmark:
+        """Internal method: update bookmark using the provided API client."""
+        if snapshot_id is not None and file_id is not None:
+            raise ValueError(
+                "A bookmark can only point to a snapshot or file, not both."
+            )
+        info = await api.update_bookmark(
+            bookmark_id,
+            name=name,
+            snapshot_id=snapshot_id,
+            file_id=file_id,
+        )
+        return Bookmark(
+            id=info.id,
+            name=info.name,
+            snapshot_id=info.snapshot_id,
+            file_id=info.file_id,
+        )
 
     async def _load_archive(self, api, snapshot: Snapshot) -> ArchiveDocument:
         """Internal method: load archive using the provided API client."""

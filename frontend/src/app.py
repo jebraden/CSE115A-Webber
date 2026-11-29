@@ -13,6 +13,7 @@ from .archive_service import (
     ArchiveService,
     MockArchiveService,
     UI_DEMO_SNAPSHOTS,
+    DEMO_BOOKMARKS,
 )
 from .api import WebberAPI
 from .backend import WebberBackend, Ready, BackendUnavailable
@@ -45,7 +46,11 @@ def main(argv=None):
         nonlocal window, backend
         if options.demo:
             window = MainWindow(
-                MockArchiveService(UI_DEMO_SNAPSHOTS),  # type: ignore[arg-type]
+                MockArchiveService(
+                    UI_DEMO_SNAPSHOTS,
+                    DEMO_BOOKMARKS,
+                ),  # type: ignore[arg-type]
+                demo=True,
             )
         elif options.backend_url:
             base_url = options.backend_url
