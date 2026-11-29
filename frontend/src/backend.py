@@ -219,10 +219,7 @@ class WebberBackend(AsyncContextManager[WaitResult]):
 
     @staticmethod
     def _default_address() -> str:
-        if os.name == "nt":
-            return f"127.0.0.1:{WebberBackend._random_port()}"
-        else:
-            return "unix:///tmp/webber.sock"
+        return f"127.0.0.1:{WebberBackend._random_port()}"
 
     def __init__(self, auto_restart: bool = True):
         """Construct a Webber backend instance."""
@@ -429,14 +426,18 @@ class WebberBackend(AsyncContextManager[WaitResult]):
             self.join(timeout=2)
             self.kill()
 
-    async def stop_async(self):
+    async def astart(self) -> WaitResult:
+        """Start the backend."""
+        self.start()
+        return await self.wait_ready()
+
+    async def aclose(self):
         """Stop the backend in a background task."""
         await asyncio.to_thread(self.shutdown)
 
     async def __aenter__(self) -> WaitResult:
         """Async context manager entry - starts the backend and waits for readiness."""
-        self.start()
-        return await self.wait_ready()
+        return await self.astart()
 
     async def __aexit__(
         self,
@@ -445,7 +446,7 @@ class WebberBackend(AsyncContextManager[WaitResult]):
         exc_tb: TracebackType | None,
     ) -> Literal[False]:
         """Async context manager exit - stops the backend."""
-        await self.stop_async()
+        await self.aclose()
         return False
 
     def kill(self):

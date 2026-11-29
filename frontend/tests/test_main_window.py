@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from PySide6.QtCore import QCoreApplication, QEvent, QSettings
 from PySide6.QtWidgets import QApplication, QWidget
-from frontend.src.archive_list.service import MockSnapshotService, Snapshot
+from frontend.src.archive_service import MockArchiveService, Snapshot
 from frontend.src import main_window
 from .async_support import until
 
@@ -43,7 +43,7 @@ def window(app, monkeypatch, tmp_path):
         str(tmp_path / "settings.ini"), QSettings.Format.IniFormat
     )
     win = main_window.MainWindow(
-        MockSnapshotService(snapshots), demo=True, settings=settings
+        MockArchiveService(snapshots), demo=True, settings=settings
     )
     until(app, lambda: win._search_request is None)
     yield win
@@ -147,7 +147,7 @@ def test_appearance_changes_persist_without_losing_archive(window):
     window.ui.archivesButton.click()
     assert window.ui.viewerStack.currentWidget() is window.ui.rawPage
     restored = main_window.MainWindow(
-        MockSnapshotService([]), settings=window.settings
+        MockArchiveService([]), settings=window.settings
     )
     try:
         assert restored.theme == "dark"
@@ -161,7 +161,7 @@ def test_appearance_changes_persist_without_losing_archive(window):
 def test_all_ui_demo_snapshots_have_local_html_and_assets():
     from html.parser import HTMLParser
     from urllib.parse import urlsplit, unquote
-    from frontend.src.archive_list.service import UI_DEMO_SNAPSHOTS
+    from frontend.src.archive_service import UI_DEMO_SNAPSHOTS
 
     class LocalAssets(HTMLParser):
         def handle_starttag(self, tag, attrs):
@@ -198,7 +198,7 @@ def test_viewing_settings_reach_current_and_new_windows_and_restore(window):
     assert window.ui.rawHtml.toPlainText() == original
     assert window._snapshot.local_path.read_text() == original
     restored = main_window.MainWindow(
-        MockSnapshotService([]), settings=window.settings
+        MockArchiveService([]), settings=window.settings
     )
     try:
         assert restored.ui.pageZoomInput.value() == 125

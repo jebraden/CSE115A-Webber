@@ -9,7 +9,7 @@ from PySide6.QtCore import QSettings, QTimer
 from PySide6.QtWidgets import QApplication
 
 from frontend.src import main_window
-from frontend.src.archive_list.service import MockSnapshotService, Snapshot
+from frontend.src.archive_service import MockArchiveService, Snapshot
 from types import SimpleNamespace as CreatedSnapshot
 from frontend.src.api import BadRequestError
 from .test_main_window import ViewerDouble
@@ -51,7 +51,7 @@ def windows(monkeypatch, tmp_path):
 
 def test_capture_error_keeps_input_and_retry_refreshes_real_service(windows):
     app, make = windows
-    service = MockSnapshotService([])
+    service = MockArchiveService([])
     calls = []
 
     async def create(url):
@@ -87,12 +87,12 @@ def test_stale_search_cannot_replace_newer_query_and_keeps_gui_alive(windows):
     app, make = windows
     started, release = Event(), Event()
 
-    class SlowService(MockSnapshotService):
-        def search_snapshots(self, query):
+    class SlowService(MockArchiveService):
+        async def search_snapshots(self, query):
             if query == "old":
                 started.set()
                 assert release.wait(3)
-            return super().search_snapshots(query)
+            return await super().search_snapshots(query)
 
     window = make(SlowService())
     until(app, lambda: window._search_request is None)
@@ -123,7 +123,7 @@ def test_closing_a_loading_tab_discards_its_late_document(windows):
     app, make = windows
     started, release = Event(), Event()
 
-    class SlowDocumentService(MockSnapshotService):
+    class SlowDocumentService(MockArchiveService):
         def load_archive(self, snapshot):
             started.set()
             assert release.wait(3)
@@ -153,7 +153,7 @@ def test_capture_does_not_report_success_without_an_id(windows, result):
     async def create(url):
         return result
 
-    window = make(MockSnapshotService([]), create_snapshot=create)
+    window = make(MockArchiveService([]), create_snapshot=create)
     until(app, lambda: window._search_request is None)
     window.ui.urlInput.setText("https://example.org/")
     window.request_capture()
@@ -167,13 +167,13 @@ def test_capture_does_not_report_success_without_an_id(windows, result):
 def test_search_error_allows_an_explicit_retry(windows):
     app, make = windows
 
-    class Service(MockSnapshotService):
+    class Service(MockArchiveService):
         failing = True
 
-        def search_snapshots(self, query):
+        async def search_snapshots(self, query):
             if self.failing:
                 raise OSError("unavailable")
-            return super().search_snapshots(query)
+            return await super().search_snapshots(query)
 
     service = Service()
     window = make(service)
@@ -188,7 +188,7 @@ def test_search_error_allows_an_explicit_retry(windows):
 
 def test_4_6_1_options_defaults_and_window_lifetime(windows):
     app, make = windows
-    window = make(MockSnapshotService([]))
+    window = make(MockArchiveService([]))
     ui = window.ui
     ui.savePageButton.click()
     assert not ui.captureOptionsPanel.isVisible()
@@ -213,7 +213,7 @@ def test_4_6_1_options_defaults_and_window_lifetime(windows):
     ui.savePageButton.click()
     assert ui.captureOptionsPanel.isVisible()
     assert ui.crawlDepthInput.value() == 3
-    fresh = make(MockSnapshotService([]))
+    fresh = make(MockArchiveService([]))
     until(app, lambda: fresh._search_request is None)
     assert not fresh.ui.captureOptionsButton.isChecked()
     assert not fresh.ui.crawlEnabledCheck.isChecked()
@@ -234,7 +234,7 @@ def test_4_6_1_capture_options_survive_failure_and_allow_same_url_resave(
             raise BadRequestError('{"message":"Capture failed"}')
         return "saved"
 
-    window = make(MockSnapshotService([]), create_snapshot=create)
+    window = make(MockArchiveService([]), create_snapshot=create)
     ui = window.ui
     ui.savePageButton.click()
     ui.captureOptionsButton.click()

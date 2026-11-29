@@ -2,13 +2,19 @@
 
 import argparse
 import sys
+import asyncio
+import socket
 
 from PySide6.QtWidgets import QApplication
 import PySide6.QtAsyncio as QtAsyncio
 
 from . import __version__
-from .archive_list.service import MockSnapshotService, UI_DEMO_SNAPSHOTS
-from .archive_service import ArchiveService
+from .archive_service import (
+    ArchiveService,
+    MockArchiveService,
+    UI_DEMO_SNAPSHOTS,
+)
+from .api import WebberAPI
 from .backend import WebberBackend, Ready, BackendUnavailable
 from .main_window import MainWindow
 
@@ -33,11 +39,14 @@ def main(argv=None):
     app.setApplicationVersion(__version__)
 
     window = None
+    backend = None
 
     async def start():
-        nonlocal window
+        nonlocal window, backend
         if options.demo:
-            window = MainWindow(MockSnapshotService(UI_DEMO_SNAPSHOTS))
+            window = MainWindow(
+                MockArchiveService(UI_DEMO_SNAPSHOTS),  # type: ignore[arg-type]
+            )
         elif options.backend_url:
             base_url = options.backend_url
             service = ArchiveService(base_url)
@@ -45,17 +54,16 @@ def main(argv=None):
                 service, create_snapshot=service.create_snapshot
             )
         else:
-            async with WebberBackend(auto_restart=False) as result:
-                match result:
-                    case Ready(backend):
-                        service = ArchiveService(backend.base_url)
-                        create = service.create_snapshot
-                        window = MainWindow(
-                            service, create_snapshot=create, demo=options.demo
-                        )
-                    case BackendUnavailable():
-                        raise RuntimeError("Backend unavailable")
-
+            backend = WebberBackend(auto_restart=False)
+            match await backend.astart():
+                case Ready(_):
+                    service = ArchiveService(backend.base_url)
+                    create = service.create_snapshot
+                    window = MainWindow(
+                        service, create_snapshot=create, demo=options.demo
+                    )
+                case BackendUnavailable():
+                    raise RuntimeError("Backend unavailable")
         window.show()
 
     try:
@@ -63,4 +71,6 @@ def main(argv=None):
     finally:
         if window is not None:
             window.close()
+        if backend is not None:
+            asyncio.run(backend.aclose())
     return 0

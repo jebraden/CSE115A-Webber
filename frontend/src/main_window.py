@@ -36,11 +36,10 @@ from PySide6.QtWidgets import (
     QProgressBar,
 )
 
-from .archive_list.service import SnapshotService
 from .archive_viewer import ArchiveViewer
+from .archive_service import ArchiveService
 from .themes import stylesheet_for
 from .viewing import DEFAULTS, normalize_preferences
-from .archive_list.loader import load_snapshots
 from .archive_document import load_archive, display_archive
 from .integration_errors import error_text, snapshot_id
 
@@ -115,7 +114,7 @@ class MainWindow(QMainWindow):
 
     def __init__(
         self,
-        service: SnapshotService,
+        service: ArchiveService,
         *,
         demo=False,
         settings=None,
@@ -590,7 +589,7 @@ class MainWindow(QMainWindow):
         self.ui.archiveCount.setText("Searching…")
         query = self.ui.searchInput.text().strip()
         self._search_request = self._start_task(
-            load_snapshots(self._service, query),
+            self._service.search_snapshots(query),
             self._search_result,
             self._search_error,
         )
@@ -607,7 +606,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(error_text(failure))
         logger.debug("Search failed", exc_info=failure)
 
-    def _search_result(self, request_id, result):
+    def _search_result(self, request_id, snapshots):
         if self._closed or request_id != self._search_request:
             return
         self._search_request = None
@@ -616,7 +615,7 @@ class MainWindow(QMainWindow):
         self.popout.hide()
         u.snapshotList.blockSignals(True)
         u.snapshotList.clear()
-        self._snapshots = list(result.snapshots)
+        self._snapshots = snapshots
         for snapshot in self._snapshots:
             date = snapshot.archived_at.astimezone().strftime(
                 "%b %d, %Y · %I:%M %p"

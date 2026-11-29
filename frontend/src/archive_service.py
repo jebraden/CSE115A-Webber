@@ -1,39 +1,174 @@
-"""Adapt the shared API to the UI contract without opening the database."""
+"""Archive service adapter for the shared WebberAPI.
+
+This module provides the Snapshot dataclass, the ArchiveService that talks to
+the backend, and a MockArchiveService for demo mode and testing.
+"""
 
 import asyncio
-from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
 import re
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Optional, Sequence
 from urllib.parse import urlsplit
 
 import httpx
 
 from .api import APIError, WebberAPI
 from .archive_document import ArchiveDocument
-from .archive_list.service import Snapshot
-from .backend import BackendUnavailable
 from .integration_errors import InvalidArchiveResponse
 
 
+@dataclass(frozen=True)
+class Snapshot:
+    """A snapshot of an archived webpage.
+
+    Attributes:
+        id: Unique identifier for this snapshot
+        url: The URL that was archived
+        archived_at: When the snapshot was taken (timezone-aware)
+        local_path: Optional local HTML file path for offline demo mode
+    """
+
+    id: str
+    url: str
+    archived_at: datetime
+    local_path: Optional[Path] = None
+
+
+# Locate bundled sample HTML relative to this file
+_DEMO_ROOT = Path(__file__).resolve().parents[2] / "demo"
+
+# Handcrafted demo snapshots for UI development and testing
+DEMO_SNAPSHOTS: tuple[Snapshot, ...] = (
+    Snapshot(
+        "demo-001",
+        "https://www.ucsc.edu/",
+        datetime(2026, 10, 14, 16, 30, tzinfo=timezone.utc),
+    ),
+    Snapshot(
+        "demo-002",
+        "https://docs.python.org/3/",
+        datetime(2026, 10, 15, 9, 15, tzinfo=timezone.utc),
+    ),
+    Snapshot(
+        "demo-003",
+        "https://www.ucsc.edu/",
+        datetime(2026, 10, 16, 10, 0, tzinfo=timezone.utc),
+    ),
+    Snapshot(
+        "demo-004",
+        "https://example.org/articles/web-archives",
+        datetime(2026, 10, 16, 12, 45, tzinfo=timezone.utc),
+        local_path=_DEMO_ROOT / "test2.html",
+    ),
+)
+
+# Extended demo set with local HTML files for the central UI
+UI_DEMO_SNAPSHOTS: tuple[Snapshot, ...] = tuple(
+    Snapshot(
+        s.id,
+        s.url,
+        s.archived_at,
+        s.local_path or _DEMO_ROOT / "samples" / filename,
+    )
+    for s, filename in zip(
+        DEMO_SNAPSHOTS,
+        ("article.html", "reference.html", "gallery.html", "article.html"),
+    )
+) + (
+    Snapshot(
+        "sample-article",
+        "https://garden.example/field-notes",
+        datetime(2026, 10, 30, 19, 30, tzinfo=timezone.utc),
+        local_path=_DEMO_ROOT / "samples/article.html",
+    ),
+    Snapshot(
+        "sample-reference",
+        "https://reference.example/archive-anatomy",
+        datetime(2026, 10, 29, 18, 15, tzinfo=timezone.utc),
+        local_path=_DEMO_ROOT / "samples/reference.html",
+    ),
+    Snapshot(
+        "sample-gallery",
+        "https://gallery.example/small-collections",
+        datetime(2026, 10, 28, 17, 0, tzinfo=timezone.utc),
+        local_path=_DEMO_ROOT / "samples/gallery.html",
+    ),
+    Snapshot(
+        "sample-night",
+        "https://journal.example/after-hours",
+        datetime(2026, 10, 27, 22, 30, tzinfo=timezone.utc),
+        local_path=_DEMO_ROOT / "samples/night.html",
+    ),
+    Snapshot(
+        "sample-minimal",
+        "https://plain.example/test-page",
+        datetime(2026, 10, 26, 16, 0, tzinfo=timezone.utc),
+        local_path=_DEMO_ROOT / "samples/minimal.html",
+    ),
+)
+
+
+class MockArchiveService:
+    """In-memory archive service for demo mode and testing.
+
+    Provides async search_snapshots that filters the in-memory
+    snapshot list by URL substring match (case-insensitive).
+    """
+
+    def __init__(self, snapshots: Optional[Sequence[Snapshot]] = None):
+        self._snapshots = (
+            tuple(snapshots) if snapshots is not None else DEMO_SNAPSHOTS
+        )
+
+    async def search_snapshots(self, query: str) -> list[Snapshot]:
+        """Return snapshots matching the query, newest first.
+
+        Matching is case-insensitive substring search on the URL.
+        Blank query returns all snapshots.
+        """
+        needle = query.strip().casefold()
+        matches = [s for s in self._snapshots if needle in s.url.casefold()]
+        return sorted(matches, key=lambda s: s.archived_at, reverse=True)
+
+
 class ArchiveService:
+    """Archive service that adapts the WebberAPI to the UI contract.
+
+    Handles network communication with the Webber backend, converting API
+    responses into Snapshot and ArchiveDocument objects.
+    """
+
     def __init__(
-        self, base_url: str, *, wait_ready=None, api_factory=WebberAPI
+        self,
+        base_url: str,
+        *,
+        wait_ready=None,
+        api_factory=WebberAPI,
     ):
-        self.base_url = base_url
-        self.api_factory = api_factory
+        """Initialize the archive service.
+
+        Args:
+            base_url: The base URL of the backend
+            wait_ready: Optional coroutine factory to await before network calls
+            api_factory: Factory function to create API clients (default: WebberAPI)
+        """
+        self.base_url = base_url.removesuffix("/")
         self.wait_ready = wait_ready
+        self.api_factory = api_factory
         self._http_workers = ThreadPoolExecutor(
             max_workers=4, thread_name_prefix="webber-http"
         )
 
     def close(self):
+        """Shut down the HTTP worker threads."""
         self._http_workers.shutdown(wait=False, cancel_futures=True)
 
     async def _ready(self):
         if self.wait_ready is not None:
-            result = await self.wait_ready()
-            if isinstance(result, BackendUnavailable):
-                raise BackendUnavailable()
+            await self.wait_ready()
 
     async def _network(self, method, *args):
         await self._ready()
@@ -57,90 +192,155 @@ class ArchiveService:
 
         return await asyncio.wrap_future(self._http_workers.submit(request))
 
-    async def search_snapshots(self, query):
+    async def search_snapshots(self, query: str) -> list[Snapshot]:
+        """Search for snapshots matching the query.
+
+        Performs a case-insensitive literal substring search against snapshot URLs.
+        Returns snapshots sorted by archived_at descending, then by id descending.
+
+        Args:
+            query: Search string (URL substring to match)
+
+        Returns:
+            List of matching Snapshot objects
+
+        Raises:
+            APIError: On HTTP errors from the backend
+            InvalidArchiveResponse: If the backend returns malformed data
+        """
         return await self._network("_search_snapshots", query)
 
-    async def load_archive(self, snapshot):
+    async def create_snapshot(
+        self, url: str, *, crawl: Optional[dict[str, bool | int]] = None
+    ) -> str:
+        """Create a new archive snapshot of the given URL.
+
+        Args:
+            url: The URL to archive
+            crawl: Optional crawl configuration dict with keys:
+                   - enable: bool (default False)
+                   - depth: int (max crawl depth)
+                   - top_level_only: bool (only crawl same domain)
+
+        Returns:
+            The ID of the newly created snapshot
+
+        Raises:
+            APIError: On HTTP errors from the backend
+        """
+        return await self._network("_create_snapshot", url, crawl)
+
+    async def load_archive(self, snapshot: Snapshot) -> ArchiveDocument:
+        """Load the archived HTML content for a snapshot.
+
+        Finds the primary HTML page in the snapshot and returns its content.
+
+        Args:
+            snapshot: The Snapshot to load
+
+        Returns:
+            ArchiveDocument with the HTML source and optional local file path
+
+        Raises:
+            FileNotFoundError: If the snapshot has no HTML content
+            APIError: On HTTP errors from the backend
+            InvalidArchiveResponse: If the snapshot structure is invalid
+        """
         return await self._network("_load_archive", snapshot)
 
-    async def _search_snapshots(self, api, query):
+    async def _search_snapshots(self, api, query: str) -> list[Snapshot]:
+        """Internal method: search snapshots using the provided API client."""
         # The UI promises literal, case-insensitive substrings. The backend
         # accepts a regex; escape user input before crossing that boundary.
         pattern = "(?i)" + re.escape(query.strip())
         ids = await api.search_snapshots(url=pattern)
-        semaphore = asyncio.Semaphore(8)
 
-        async def fetch(snapshot_id):
-            async with semaphore:
-                try:
-                    value = await api.get_snapshot_info(snapshot_id)
-                except APIError as error:
-                    if error.code == 404:
-                        return None  # Another request may have deleted it.
-                    raise
-            timestamp = value.end_time or value.start_time
+        snapshots = []
+        for snapshot_id in ids:
+            try:
+                info = await api.get_snapshot_info(snapshot_id)
+            except APIError as error:
+                if error.code == 404:
+                    # Another request may have deleted this snapshot
+                    continue
+                raise
+
+            timestamp = info.end_time or info.start_time
             if timestamp is None:
                 raise InvalidArchiveResponse()
-            date = datetime.fromtimestamp(
+
+            archived_at = datetime.fromtimestamp(
                 timestamp.sec + timestamp.nsec / 1e9, timezone.utc
             )
-            return Snapshot(value.id, value.url, date)
+            snapshots.append(
+                Snapshot(
+                    id=info.id,
+                    url=info.url,
+                    archived_at=archived_at,
+                )
+            )
 
-        snapshots = await asyncio.gather(*(fetch(value) for value in ids))
         return sorted(
-            (value for value in snapshots if value is not None),
-            key=lambda value: (value.archived_at, value.id),
+            snapshots,
+            key=lambda s: (s.archived_at, s.id),
             reverse=True,
         )
 
-    async def create_snapshot(self, url, *, crawl=None):
-        """Save a URL with optional backend crawl rules."""
-        return await self._network("_create_snapshot", url, crawl)
-
-    async def _create_snapshot(self, api, url, crawl):
+    async def _create_snapshot(
+        self, api, url: str, crawl: Optional[dict] = None
+    ) -> str:
+        """Internal method: create snapshot using the provided API client."""
         return await api.create_snapshot(url, "GET", crawl=crawl)
 
-    async def _load_archive(self, api, snapshot):
+    async def _load_archive(self, api, snapshot: Snapshot) -> ArchiveDocument:
+        """Internal method: load archive using the provided API client."""
         details = await api.get_snapshot_info(snapshot.id)
-        semaphore = asyncio.Semaphore(8)
 
-        async def fetch(file_id):
-            async with semaphore:
-                return await api.get_file_info(file_id)
-
-        files = await asyncio.gather(
-            *(fetch(value) for value in details.files)
+        # Fetch file info for all files in parallel
+        file_infos = await asyncio.gather(
+            *(api.get_file_info(file_id) for file_id in details.files)
         )
-        html = [
-            value
-            for value in files
-            if 200 <= value.response.code < 300
+
+        # Filter for HTML files with 2xx status codes
+        html_files = [
+            info
+            for info in file_infos
+            if 200 <= info.response.code < 300
             and any(
                 name.lower() == "content-type"
                 and any("text/html" in entry.lower() for entry in values)
-                for name, values in value.response.headers.items()
+                for name, values in info.response.headers.items()
             )
         ]
-        if not html:
+
+        if not html_files:
             raise FileNotFoundError("This snapshot has no saved HTML page.")
+
+        # Sort by relevance: same host first, same path first, then earliest time
         original = urlsplit(snapshot.url)
-        html.sort(
-            key=lambda value: (
-                value.host != original.hostname,
-                value.path.lstrip("/") != original.path.lstrip("/"),
+        html_files.sort(
+            key=lambda info: (
+                info.host != original.hostname,
+                info.path.lstrip("/") != original.path.lstrip("/"),
                 (
-                    (value.request.sent_time.sec, value.request.sent_time.nsec)
-                    if value.request.sent_time is not None
+                    (info.request.sent_time.sec, info.request.sent_time.nsec)
+                    if info.request.sent_time is not None
                     else (0, 0)
                 ),
             )
         )
-        page = html[0]
+
+        page = html_files[0]
+
+        # Validate that the file belongs to this snapshot
         if not page.url.startswith("/data/" + snapshot.id + "/"):
             raise InvalidArchiveResponse()
+
         response = await api.get_file_data(page.id)
         if response.status_code != 200:
             raise APIError(response.status_code, response.text)
+
         return ArchiveDocument(
-            response.text, url=self.base_url.rstrip("/") + page.url
+            response.text,
+            url=self.base_url + page.url,
         )
