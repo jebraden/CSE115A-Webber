@@ -38,6 +38,12 @@ for module; do
     set -x
     pip install "${@}"
     set +x
+
+    if [ "${module}" = "backend" ]; then
+        echo "Installing Playwright Chromium..."
+        playwright install chromium
+    fi
+
     deactivate
 done
 
