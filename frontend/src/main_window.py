@@ -36,10 +36,9 @@ from PySide6.QtWidgets import (
 )
 
 from .archive_viewer import ArchiveViewer
-from .archive_service import ArchiveService
+from .archive_service import ArchiveService, ArchiveDocument
 from .themes import stylesheet_for
 from .viewing import DEFAULTS, normalize_preferences
-from .archive_document import load_archive, display_archive
 from .integration_errors import error_text, snapshot_id
 
 logger = logging.getLogger(__name__)
@@ -669,7 +668,7 @@ class MainWindow(QMainWindow):
             "raw_scroll": 0,
         }
         request_id = self._start_task(
-            load_archive(self._service, snapshot),
+            self._service.load_archive(snapshot),
             self._document_result,
             self._document_error,
         )
@@ -728,7 +727,7 @@ class MainWindow(QMainWindow):
             available=True,
             loading=False,
         )
-        display_archive(state["viewer"], document)
+        state["viewer"].display_document(document)
         if key == self._active_tab_id:
             self._active_tab_id = None
             self._activate_tab(self.tab_bar.currentIndex())
@@ -916,7 +915,7 @@ class MainWindow(QMainWindow):
         window.resize(1000, 720)
         viewer = ArchiveViewer(window)
         viewer.apply_viewing_preferences(self.viewing_preferences)
-        display_archive(viewer, document)
+        viewer.display_document(document)
         window.setCentralWidget(viewer)
         self._windows[snapshot.id] = window
         window.destroyed.connect(

@@ -16,7 +16,6 @@ from urllib.parse import urlsplit
 import httpx
 
 from .api import APIError, WebberAPI
-from .archive_document import ArchiveDocument
 from .integration_errors import InvalidArchiveResponse
 
 
@@ -35,6 +34,13 @@ class Snapshot:
     url: str
     archived_at: datetime
     local_path: Optional[Path] = None
+
+
+@dataclass(frozen=True)
+class ArchiveDocument:
+    source: str
+    local_path: Path | None = None
+    url: str | None = None
 
 
 # Locate bundled sample HTML relative to this file
@@ -132,6 +138,26 @@ class MockArchiveService:
         needle = query.strip().casefold()
         matches = [s for s in self._snapshots if needle in s.url.casefold()]
         return sorted(matches, key=lambda s: s.archived_at, reverse=True)
+
+    async def load_archive(self, snapshot: Snapshot) -> ArchiveDocument:
+        """Load archived HTML from the snapshot's local path.
+
+        Args:
+            snapshot: The snapshot to load (must have local_path set)
+
+        Returns:
+            ArchiveDocument with the HTML source and local path
+
+        Raises:
+            FileNotFoundError: If snapshot.local_path is None or file doesn't exist
+        """
+        if snapshot.local_path is None:
+            raise FileNotFoundError("This snapshot has no saved HTML file.")
+        path = Path(snapshot.local_path).resolve()
+        source = await asyncio.to_thread(
+            path.read_text, encoding="utf-8", errors="replace"
+        )
+        return ArchiveDocument(source, local_path=path)
 
 
 class ArchiveService:

@@ -72,3 +72,9 @@ class ArchiveViewer(QWebEngineView):
             target.port(),
         )
         self.load(target)
+
+    def display_document(self, document):
+        if document.local_path is not None:
+            self.open_archive(str(document.local_path))
+        else:
+            self.open_archive_url(document.url)

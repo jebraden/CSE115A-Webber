@@ -9,7 +9,11 @@ from PySide6.QtCore import QSettings, QTimer
 from PySide6.QtWidgets import QApplication
 
 from frontend.src import main_window
-from frontend.src.archive_service import MockArchiveService, Snapshot
+from frontend.src.archive_service import (
+    MockArchiveService,
+    Snapshot,
+    ArchiveDocument,
+)
 from types import SimpleNamespace as CreatedSnapshot
 from frontend.src.api import BadRequestError
 from .test_main_window import ViewerDouble
@@ -118,22 +122,20 @@ def test_stale_search_cannot_replace_newer_query_and_keeps_gui_alive(windows):
 
 
 def test_closing_a_loading_tab_discards_its_late_document(windows):
-    from frontend.src.archive_document import ArchiveDocument
-
     app, make = windows
-    started, release = Event(), Event()
+    started, release = asyncio.Event(), asyncio.Event()
 
     class SlowDocumentService(MockArchiveService):
-        def load_archive(self, snapshot):
+        async def load_archive(self, snapshot):
             started.set()
-            assert release.wait(3)
+            await release.wait()
             return ArchiveDocument("late", local_path=snapshot.local_path)
 
     window = make(SlowDocumentService())
     until(app, lambda: window._search_request is None)
     window.ui.snapshotList.setCurrentRow(0)
     try:
-        until(app, started.is_set)
+        until(app, lambda: started.is_set())
         window.close_tab(0)
         release.set()
         until(app, lambda: not window._tasks)

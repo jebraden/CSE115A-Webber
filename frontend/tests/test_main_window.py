@@ -20,6 +20,9 @@ class ViewerDouble(QWidget):
     def setHtml(self, html):
         self.html = html
 
+    def display_document(self, document):
+        self.open_archive(str(document.local_path))
+
 
 @pytest.fixture(scope="session")
 def app():
