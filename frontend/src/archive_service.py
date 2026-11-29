@@ -1,7 +1,4 @@
-<<<<<<< HEAD
 """Adapt the shared API to the UI contract without opening the database."""
-=======
->>>>>>> 6c1cefc (pre-rebase changes)
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
