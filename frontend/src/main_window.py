@@ -3,7 +3,6 @@
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import urlsplit
-import inspect
 import asyncio
 import logging
 
@@ -472,6 +471,15 @@ class MainWindow(QMainWindow):
             self.ui.captureButton.setText("Save page")
             self.ui.captureButton.setEnabled(True)
 
+    @staticmethod
+    def _is_valid_capture_url(url):
+        """Return True if url is an http(s) URL with a hostname."""
+        try:
+            parts = urlsplit(url)
+            return parts.scheme.lower() in ("http", "https") and parts.hostname
+        except ValueError:
+            return False
+
     def request_capture(self):
         if (
             self._closed
@@ -485,15 +493,7 @@ class MainWindow(QMainWindow):
         if self._create_snapshot is None:
             # Keep the Designer/demo seam explicit; demo saves never pretend
             # to persist a webpage.
-            try:
-                parts = urlsplit(url)
-                valid = parts.scheme.lower() in ("http", "https") and bool(
-                    parts.hostname
-                )
-                parts.port
-            except ValueError:
-                valid = False
-            if not valid:
+            if not self._is_valid_capture_url(url):
                 self.ui.captureStatus.setText("Invalid URL.")
                 return
             self.capture_requested.emit(url)
@@ -508,23 +508,20 @@ class MainWindow(QMainWindow):
                 "top_level_only": self.ui.crawlSameDomainCheck.isChecked(),
             }
         self.capture_requested.emit(url)
-        create = self._create_snapshot
-
-        async def operation():
-            if inspect.iscoroutinefunction(create):
-                result = await create(url, **options)
-            else:
-                result = await asyncio.to_thread(create, url, **options)
-            return snapshot_id(result)
-
         self.ui.urlInput.setEnabled(False)
         self.ui.captureOptionsPanel.setEnabled(False)
         self.ui.captureButton.setEnabled(False)
         self.capture_progress.show()
         self.ui.captureStatus.setText("Saving page…")
         self._capture_request = self._start_task(
-            operation(), self._capture_result, self._capture_error
+            self._capture_operation(url, options),
+            self._capture_result,
+            self._capture_error,
         )
+
+    async def _capture_operation(self, url, options):
+        result = await self._create_snapshot(url, **options)
+        return snapshot_id(result)
 
     def _capture_result(self, request_id, value):
         if self._closed or request_id != self._capture_request:
