@@ -60,6 +60,23 @@ class ArchiveDocument:
     url: str | None = None
 
 
+@dataclass(frozen=True)
+class FileInfo:
+    """Metadata about a file in an archive snapshot.
+
+    Attributes:
+        id: Unique file identifier
+        snapshot_id: The parent snapshot this file belongs to
+        url: The file's URL path within the archive
+        filename: Derived filename for display purposes
+    """
+
+    id: str
+    snapshot_id: str
+    url: str
+    filename: str = ""
+
+
 # Locate bundled sample HTML relative to this file
 _DEMO_ROOT = Path(__file__).resolve().parents[2] / "demo"
 
@@ -324,6 +341,57 @@ class MockArchiveService:
         )
         return ArchiveDocument(source, local_path=path)
 
+    async def get_snapshot_by_id(self, snapshot_id: str) -> Snapshot:
+        """Get a snapshot by its ID.
+
+        Args:
+            snapshot_id: The ID of the snapshot
+
+        Returns:
+            The Snapshot object
+
+        Raises:
+            FileNotFoundError: If the snapshot does not exist
+        """
+        for snapshot in self._snapshots:
+            if snapshot.id == snapshot_id:
+                return snapshot
+        raise FileNotFoundError(f"Snapshot not found: {snapshot_id}")
+
+    async def get_file_info(self, file_id: str) -> FileInfo:
+        """Get information about a specific file.
+
+        Args:
+            file_id: The ID of the file
+
+        Returns:
+            FileInfo with metadata including parent snapshot ID
+
+        Raises:
+            NotImplementedError: Mock service does not support file bookmarks
+        """
+        raise NotImplementedError(
+            "Mock service does not support file bookmarks. "
+            "This is a demo feature requiring a real backend."
+        )
+
+    async def load_file(self, file_id: str) -> ArchiveDocument:
+        """Load the content of a specific file.
+
+        Args:
+            file_id: The ID of the file to load
+
+        Returns:
+            ArchiveDocument with the file content
+
+        Raises:
+            NotImplementedError: Mock service does not support file bookmarks
+        """
+        raise NotImplementedError(
+            "Mock service does not support file bookmarks. "
+            "This is a demo feature requiring a real backend."
+        )
+
 
 class ArchiveService:
     """Archive service that adapts the WebberAPI to the UI contract.
@@ -539,6 +607,48 @@ class ArchiveService:
         """
         return await self._network("_load_archive", snapshot)
 
+    async def get_snapshot_by_id(self, snapshot_id: str) -> Snapshot:
+        """Get a snapshot by its ID.
+
+        Args:
+            snapshot_id: The ID of the snapshot
+
+        Returns:
+            The Snapshot object
+
+        Raises:
+            APIError: On HTTP errors from the backend
+        """
+        return await self._network("_get_snapshot_by_id", snapshot_id)
+
+    async def get_file_info(self, file_id: str) -> FileInfo:
+        """Get information about a specific file in an archive.
+
+        Args:
+            file_id: The ID of the file
+
+        Returns:
+            FileInfo with metadata including parent snapshot ID
+
+        Raises:
+            APIError: On HTTP errors from the backend
+        """
+        return await self._network("_get_file_info", file_id)
+
+    async def load_file(self, file_id: str) -> ArchiveDocument:
+        """Load the content of a specific file.
+
+        Args:
+            file_id: The ID of the file to load
+
+        Returns:
+            ArchiveDocument with the file content and URL
+
+        Raises:
+            APIError: On HTTP errors from the backend
+        """
+        return await self._network("_load_file", file_id)
+
     async def _search_snapshots(self, api, query: str) -> list[Snapshot]:
         """Internal method: search snapshots using the provided API client."""
         # The UI promises literal, case-insensitive substrings. The backend
@@ -720,4 +830,47 @@ class ArchiveService:
         return ArchiveDocument(
             response.text,
             url=self.base_url + page.url,
+        )
+
+    async def _get_snapshot_by_id(self, api, snapshot_id: str) -> Snapshot:
+        """Internal method: get snapshot by ID using the provided API client."""
+        info = await api.get_snapshot_info(snapshot_id)
+        timestamp = info.end_time or info.start_time
+        if timestamp is None:
+            raise InvalidArchiveResponse()
+
+        archived_at = datetime.fromtimestamp(
+            timestamp.sec + timestamp.nsec / 1e9, timezone.utc
+        )
+        return Snapshot(
+            id=info.id,
+            url=info.url,
+            archived_at=archived_at,
+        )
+
+    async def _get_file_info(self, api, file_id: str) -> FileInfo:
+        """Internal method: get file info using the provided API client."""
+        info = await api.get_file_info(file_id)
+        # Derive filename from URL path or use the file ID
+        filename = info.path.rstrip("/").rsplit("/", 1)[-1] or info.id
+        return FileInfo(
+            id=info.id,
+            snapshot_id=info.snapshot,
+            url=info.url,
+            filename=filename,
+        )
+
+    async def _load_file(self, api, file_id: str) -> ArchiveDocument:
+        """Internal method: load file using the provided API client."""
+        # Get file metadata first
+        info = await api.get_file_info(file_id)
+
+        # Get file content
+        response = await api.get_file_data(file_id)
+        if response.status_code != 200:
+            raise APIError(response.status_code, response.text)
+
+        return ArchiveDocument(
+            response.text,
+            url=self.base_url + info.url,
         )

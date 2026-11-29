@@ -2,9 +2,11 @@
 
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Optional
 from urllib.parse import urlsplit
 import asyncio
 import logging
+import functools
 
 from PySide6.QtCore import (
     QFile,
@@ -36,7 +38,7 @@ from PySide6.QtWidgets import (
 )
 
 from .archive_viewer import ArchiveViewer
-from .archive_service import ArchiveService, ArchiveDocument
+from .archive_service import ArchiveService, ArchiveDocument, FileInfo
 from .themes import stylesheet_for
 from .viewing import DEFAULTS, normalize_preferences
 from .integration_errors import error_text, snapshot_id
@@ -128,6 +130,7 @@ class MainWindow(QMainWindow):
         self._closed = False
         self._search_request = self._capture_request = None
         self._bookmark_search_request = None
+        self._bookmark_nav_request = None
         self._document_requests = {}
         self._tasks = set()
         self._debounce = QTimer(self)
@@ -271,6 +274,7 @@ class MainWindow(QMainWindow):
         u.crawlDepthInput.valueChanged.connect(self._capture_input_changed)
         u.crawlSameDomainCheck.toggled.connect(self._capture_input_changed)
         u.snapshotList.currentItemChanged.connect(self._select_item)
+        u.bookmarkList.currentItemChanged.connect(self._select_bookmark)
         u.pageButton.clicked.connect(self._show_content)
         u.rawButton.clicked.connect(self._show_content)
         u.openWindowButton.clicked.connect(
@@ -336,7 +340,7 @@ class MainWindow(QMainWindow):
             (u.sidebarBookmarksButton, u.sidebarBookmarksPage),
         ):
             button.clicked.connect(
-                (lambda p: lambda: u.sidebarStack.setCurrentWidget(p))(page)
+                functools.partial(u.sidebarStack.setCurrentWidget, page)
             )
 
         self._update_stepper_buttons()
@@ -708,7 +712,111 @@ class MainWindow(QMainWindow):
             if self.ui.snapshotList.hasFocus():
                 self._position_popout(item)
 
-    def open_in_tab(self, snapshot):
+    def _select_bookmark(self, item, _previous):
+        """Handle bookmark selection and navigate to the target."""
+        if item is None:
+            return
+        bookmark = item.data(Qt.ItemDataRole.UserRole)
+        self._navigate_to_bookmark(bookmark)
+
+    def _navigate_to_bookmark(self, bookmark):
+        """Route to either snapshot or file navigation."""
+        if bookmark.snapshot_id is not None:
+            # Snapshot bookmark: fetch and open
+            self._bookmark_nav_request = self._start_task(
+                self._service.get_snapshot_by_id(bookmark.snapshot_id),
+                self._bookmark_nav_result,
+                self._bookmark_nav_error,
+            )
+        elif bookmark.file_id is not None:
+            # File bookmark: resolve to parent snapshot, then navigate
+            self._bookmark_nav_request = self._start_task(
+                self._service.get_file_info(bookmark.file_id),
+                self._file_info_result,
+                self._bookmark_nav_error,
+            )
+        else:
+            self.statusBar().showMessage("Invalid bookmark.")
+
+    def _file_info_result(self, request_id, file_info):
+        """Got file info, now open snapshot and navigate to file."""
+        if self._closed or request_id != self._bookmark_nav_request:
+            return
+        self._bookmark_nav_request = None
+
+        # Fetch the snapshot to get its object
+        self._bookmark_nav_request = self._start_task(
+            self._service.get_snapshot_by_id(file_info.snapshot_id),
+            lambda rid, snapshot: self._open_snapshot_and_file(
+                rid, snapshot, file_info
+            ),
+            self._bookmark_nav_error,
+        )
+
+    def _open_snapshot_and_file(self, request_id, snapshot, file_info):
+        """Open snapshot and navigate to specific file."""
+        if self._closed or request_id != self._bookmark_nav_request:
+            return
+        self._bookmark_nav_request = None
+
+        # Check if snapshot already open
+        if snapshot.id in self._tabs:
+            # Already open - activate tab and navigate
+            self._activate_snapshot_tab(snapshot.id)
+            self._navigate_viewer_to_file(snapshot.id, file_info)
+        else:
+            # Open snapshot with file navigation
+            self.open_in_tab(snapshot, file_info=file_info)
+
+    def _navigate_viewer_to_file(self, snapshot_id: str, file_info):
+        """Load specific file content into the snapshot's viewer."""
+        state = self._tabs[snapshot_id]
+        self._bookmark_nav_request = self._start_task(
+            self._service.load_file(file_info.id),
+            lambda rid, doc: self._show_file(rid, snapshot_id, doc),
+            self._bookmark_nav_error,
+        )
+
+    def _show_file(self, request_id, snapshot_id, document):
+        """Display the loaded file in the viewer."""
+        if self._closed or request_id != self._bookmark_nav_request:
+            return
+        self._bookmark_nav_request = None
+        state = self._tabs[snapshot_id]
+        state["document"] = document
+        state["available"] = True
+        state["loading"] = False
+        state["viewer"].display_document(document)
+        # Update the raw HTML display as well
+        state["source"] = document.source
+        if self._active_tab_id == snapshot_id:
+            self.ui.rawHtml.setPlainText(document.source)
+
+    def _bookmark_nav_result(self, request_id, snapshot):
+        """Handle snapshot bookmark result."""
+        if self._closed or request_id != self._bookmark_nav_request:
+            return
+        self._bookmark_nav_request = None
+        self.open_in_tab(snapshot)
+
+    def _bookmark_nav_error(self, request_id, failure):
+        """Handle bookmark navigation errors."""
+        if self._closed or request_id != self._bookmark_nav_request:
+            return
+        self._bookmark_nav_request = None
+        self.statusBar().showMessage(
+            "Bookmark unavailable. " + error_text(failure)
+        )
+        logger.debug("Bookmark navigation failed", exc_info=failure)
+
+    def _activate_snapshot_tab(self, snapshot_id):
+        """Switch to the tab containing this snapshot."""
+        for index in range(self.tab_bar.count()):
+            if self.tab_bar.tabData(index) == snapshot_id:
+                self.tab_bar.setCurrentIndex(index)
+                return
+
+    def open_in_tab(self, snapshot, file_info: Optional[FileInfo] = None):
         for index in range(self.tab_bar.count()):
             if self.tab_bar.tabData(index) == snapshot.id:
                 self.tab_bar.setCurrentIndex(index)
@@ -775,6 +883,10 @@ class MainWindow(QMainWindow):
         self.tab_bar.setCurrentIndex(index)
         self._activate_tab(index)
         self.snapshot_requested.emit(snapshot)
+
+        # If navigating from a file bookmark, navigate to that file now
+        if file_info is not None:
+            self._navigate_viewer_to_file(snapshot.id, file_info)
 
     def _document_result(self, request_id, document):
         key = self._document_requests.pop(request_id, None)
@@ -898,15 +1010,6 @@ class MainWindow(QMainWindow):
         else:
             self._activate_tab(self.tab_bar.currentIndex())
 
-    @staticmethod
-    def _local_path(snapshot):
-        if snapshot is None or snapshot.local_path is None:
-            raise ValueError("This snapshot has no local HTML file.")
-        path = Path(snapshot.local_path).resolve()
-        if not path.is_file():
-            raise FileNotFoundError(f"Archive not found: {path}")
-        return path
-
     def _show_content(self):
         if self._active_tab_id in self._tabs:
             self._tabs[self._active_tab_id][
@@ -989,6 +1092,8 @@ class MainWindow(QMainWindow):
         for task in tuple(self._tasks):
             task.cancel()
         self._document_requests.clear()
+        if self._bookmark_nav_request is not None:
+            self._bookmark_nav_request.cancel()
         close_service = getattr(self._service, "close", None)
         if close_service is not None:
             close_service()
