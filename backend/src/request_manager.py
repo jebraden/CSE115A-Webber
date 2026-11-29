@@ -697,8 +697,9 @@ class RequestManager:
 
     def create_bookmark(self, request):
         body = request.get_json(silent=True)
-        if not isinstance(body, dict):
-            return self.bad_request("expected JSON request body")
+        if json_check := self._json_check(body):
+            return json_check
+        assert isinstance(body, dict)
         try:
             name = _type_checked_get(body, "name", str)
             file_id = _type_checked_get(body, "file_id", str, None)
@@ -733,8 +734,9 @@ class RequestManager:
 
     def query_bookmarks(self, request):
         body = request.get_json(silent=True)
-        if not isinstance(body, dict):
-            return self.bad_request("expected JSON request body")
+        if json_check := self._json_check(body):
+            return json_check
+        assert isinstance(body, dict)
         try:
             bm_id = _type_checked_get(body, "id", str, None)
             name = _type_checked_get(body, "name", str, None)
@@ -798,8 +800,9 @@ class RequestManager:
 
     def edit_bookmark(self, bookmark_id: str, request: flask.Request):
         body = request.get_json(silent=True)
-        if not isinstance(body, dict):
-            return self.bad_request("expected JSON request body")
+        if json_check := self._json_check(body):
+            return json_check
+        assert isinstance(body, dict)
         try:
             name = _type_checked_get(body, "name", str, None)
             snapshot_id = _type_checked_get(body, "snapshot_id", str, None)
