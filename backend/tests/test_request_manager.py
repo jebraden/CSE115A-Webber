@@ -1127,12 +1127,11 @@ class TestExportArchive:
         assert status == 400
 
 class TestFlaskRoutes:
-    def setup(self):
+    def setup_method(self):
         self.app = create_app()
         self.client = self.app.test_client()
 
     def test_get_snapshot(self, insert_snapshot):
-        self.setup()
         insert_snapshot(snapshot_id="snap-1")
         resp = self.client.get("/snapshots/snap-1")
 
@@ -1142,7 +1141,6 @@ class TestFlaskRoutes:
         assert resp2.status_code == 404
 
     def test_query_snapshot(self, insert_snapshot):
-        self.setup()
         insert_snapshot(snapshot_id="snap-1", start_time=400)
 
         body = {"start_time": {"sec": 300, "nsec": 0}}
@@ -1155,7 +1153,6 @@ class TestFlaskRoutes:
         assert resp.get_json()[0] == "snap-1"
 
     def test_delete_snapshot(self, insert_snapshot):
-        self.setup()
         insert_snapshot(snapshot_id="snap-1")
 
         resp = self.client.delete("/snapshots/snap-1")
@@ -1165,7 +1162,6 @@ class TestFlaskRoutes:
         assert resp2.status_code == 404
 
     def test_delete_snapshots(self, insert_snapshot):
-        self.setup()
         insert_snapshot(snapshot_id="snap-1")
         insert_snapshot(snapshot_id="snap-2")
 
@@ -1178,7 +1174,6 @@ class TestFlaskRoutes:
         assert resp.status_code == 404
 
     def test_create_bookmark_route(self, insert_snapshot):
-        self.setup()
         insert_snapshot(snapshot_id="snap-1")
         body = {
             "name": "Test Bookmark",
@@ -1189,7 +1184,6 @@ class TestFlaskRoutes:
         assert "id" in resp.json  # type: ignore[operator]
 
     def test_create_bookmark_route_missing_name(self, insert_snapshot):
-        self.setup()
         insert_snapshot(snapshot_id="snap-1")
         body = {
             "snapshot_id": "snap-1",
@@ -1198,7 +1192,6 @@ class TestFlaskRoutes:
         assert resp.status_code == 400
 
     def test_search_bookmarks_route(self, insert_snapshot):
-        self.setup()
         insert_snapshot(snapshot_id="snap-1")
         # Create a bookmark via the API
         body = {
@@ -1219,7 +1212,6 @@ class TestFlaskRoutes:
         assert resp2.status_code == 200
 
     def test_delete_bookmark_route(self, insert_snapshot):
-        self.setup()
         insert_snapshot(snapshot_id="snap-1")
         # Create a bookmark via the API
         body = {
@@ -1235,14 +1227,12 @@ class TestFlaskRoutes:
         assert resp2.status_code == 202
 
     def test_delete_bookmark_route_not_found(self, insert_snapshot):
-        self.setup()
         insert_snapshot(snapshot_id="snap-1")
         # Try to delete nonexistent
         resp = self.client.delete("/bookmarks/nonexistent")
         assert resp.status_code == 404
 
     def test_archive_snapsot(self, insert_snapshot, tmp_path, monkeypatch):
-        self.setup()
 
         body = {"archive": "snap-1"}
 
@@ -1271,7 +1261,6 @@ class TestFlaskRoutes:
 
 
     def test_archive_snapshot_non_200(self, insert_snapshot, test_db):
-        self.setup()
 
         body = {"archive": 34}
 
