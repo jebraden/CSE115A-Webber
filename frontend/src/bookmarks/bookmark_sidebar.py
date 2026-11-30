@@ -1,5 +1,6 @@
 """Sidebar widget for managing bookmarks with search, create, and rename functionality."""
 
+from enum import Enum
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Optional
@@ -31,6 +32,15 @@ from ..integration_errors import error_text
 from ..themes import stylesheet_for
 
 logger = logging.getLogger(__name__)
+
+
+class BookmarkOperation(Enum):
+    """Identifies the type of request being tracked."""
+
+    SEARCH = "search"
+    CREATE = "create"
+    RENAME = "rename"
+    DELETE = "delete"
 
 
 class ElidedLabel(QLabel):
@@ -163,11 +173,8 @@ class BookmarkSidebar(QWidget):
         self._closed = False
 
         # Task tracking
-        self._search_request = None
-        self._create_request = None
-        self._rename_request = None
-        self._delete_request = None
-        self._tasks = set()
+        self._requests: dict[BookmarkOperation, asyncio.Task] = {}
+        self._tasks: set[asyncio.Task] = set()
         self._bookmarks = []
 
         # Debounce timer for search
@@ -229,18 +236,20 @@ class BookmarkSidebar(QWidget):
         self.ui.bookmarkSearch.returnPressed.connect(self.search)
         self.ui.newBookmarkButton.clicked.connect(self._on_new_clicked)
 
-    def _start_task(self, coroutine, on_result, on_error):
-        """Helper to manage async tasks."""
+    def _start_task(self, op: BookmarkOperation, coroutine, on_result, on_error):
+        """Helper to manage async tasks with request tracking."""
         task = asyncio.get_event_loop().create_task(coroutine)
         self._tasks.add(task)
+        self._requests[op] = task
 
         def completed(task):
             self._tasks.discard(task)
             if task.cancelled():
                 return
             error = task.exception()
-            if self._closed:
+            if self._closed or self._requests.get(op) != task:
                 return
+            del self._requests[op]
             if error is not None:
                 on_error(task, error)
             else:
@@ -249,11 +258,34 @@ class BookmarkSidebar(QWidget):
         task.add_done_callback(completed)
         return task
 
+    def _cancel_request(self, op: BookmarkOperation):
+        """Cancel a specific tracked request if it exists."""
+        if op in self._requests:
+            self._requests[op].cancel()
+            del self._requests[op]
+
+    def _mutation_succeeded(self, message: str):
+        """Factory for mutation success handlers."""
+
+        def handler(request_id, result):
+            self.status_message.emit(message)
+            self.search()
+            self.bookmarks_updated.emit()
+
+        return handler
+
+    def _mutation_failed(self, operation: str):
+        """Factory for mutation failure handlers."""
+
+        def handler(request_id, failure):
+            self.status_message.emit(error_text(failure))
+            logger.debug(f"Bookmark {operation} failed", exc_info=failure)
+
+        return handler
+
     def _invalidate_search(self):
         """Cancel any pending search."""
-        if self._search_request is not None:
-            self._search_request.cancel()
-            self._search_request = None
+        self._cancel_request(BookmarkOperation.SEARCH)
         self.ui.bookmarkList.setEnabled(False)
 
     def _schedule_search(self):
@@ -272,7 +304,8 @@ class BookmarkSidebar(QWidget):
         self.ui.bookmarkCount.setText("Searching…")
 
         query = self.ui.bookmarkSearch.text().strip()
-        self._search_request = self._start_task(
+        self._start_task(
+            BookmarkOperation.SEARCH,
             self._service.search_bookmarks(query),
             self._search_result,
             self._search_error,
@@ -288,9 +321,6 @@ class BookmarkSidebar(QWidget):
 
     def _search_error(self, request_id, failure):
         """Handle search errors."""
-        if self._closed or request_id != self._search_request:
-            return
-        self._search_request = None
         self._bookmarks = []
         self._clear_rows()
         self.ui.bookmarkList.setEnabled(True)
@@ -301,10 +331,6 @@ class BookmarkSidebar(QWidget):
 
     def _search_result(self, request_id, bookmarks):
         """Handle successful search."""
-        if self._closed or request_id != self._search_request:
-            return
-        self._search_request = None
-
         self._clear_rows()
         self._bookmarks = bookmarks
 
@@ -353,30 +379,14 @@ class BookmarkSidebar(QWidget):
             snapshot_id: Optional snapshot ID (for snapshot bookmarks)
             file_id: Optional file ID (for file bookmarks)
         """
-        self._create_request = self._start_task(
+        self._start_task(
+            BookmarkOperation.CREATE,
             self._service.create_bookmark(
                 name, snapshot_id=snapshot_id, file_id=file_id
             ),
-            self._create_result,
-            self._create_error,
+            self._mutation_succeeded("Bookmark created"),
+            self._mutation_failed("creation"),
         )
-
-    def _create_result(self, request_id, bookmark_id):
-        """Handle successful creation."""
-        if self._closed or request_id != self._create_request:
-            return
-        self._create_request = None
-        self.status_message.emit(f"Bookmark created: {bookmark_id}")
-        self.search()  # Refresh the list
-        self.bookmarks_updated.emit()
-
-    def _create_error(self, request_id, failure):
-        """Handle creation errors."""
-        if self._closed or request_id != self._create_request:
-            return
-        self._create_request = None
-        self.status_message.emit(error_text(failure))
-        logger.debug("Bookmark creation failed", exc_info=failure)
 
     def rename_bookmark(self, bookmark_id: str, new_name: str):
         """
@@ -386,28 +396,12 @@ class BookmarkSidebar(QWidget):
             bookmark_id: ID of the bookmark to rename
             new_name: New name for the bookmark
         """
-        self._rename_request = self._start_task(
+        self._start_task(
+            BookmarkOperation.RENAME,
             self._service.update_bookmark(bookmark_id, name=new_name),
-            self._rename_result,
-            self._rename_error,
+            self._mutation_succeeded(f"Bookmark renamed: {new_name}"),
+            self._mutation_failed("rename"),
         )
-
-    def _rename_result(self, request_id, updated_bookmark):
-        """Handle successful rename."""
-        if self._closed or request_id != self._rename_request:
-            return
-        self._rename_request = None
-        self.status_message.emit(f"Bookmark renamed: {updated_bookmark.name}")
-        self.search()  # Refresh the list
-        self.bookmarks_updated.emit()
-
-    def _rename_error(self, request_id, failure):
-        """Handle rename errors."""
-        if self._closed or request_id != self._rename_request:
-            return
-        self._rename_request = None
-        self.status_message.emit(error_text(failure))
-        logger.debug("Bookmark rename failed", exc_info=failure)
 
     def delete_bookmark(self, bookmark_id: str):
         """
@@ -416,39 +410,17 @@ class BookmarkSidebar(QWidget):
         Args:
             bookmark_id: ID of the bookmark to delete
         """
-        self._delete_request = self._start_task(
+        self._start_task(
+            BookmarkOperation.DELETE,
             self._service.delete_bookmark(bookmark_id),
-            self._delete_result,
-            self._delete_error,
+            self._mutation_succeeded("Bookmark deleted"),
+            self._mutation_failed("deletion"),
         )
-
-    def _delete_result(self, request_id, *_):
-        """Handle successful deletion."""
-        if self._closed or request_id != self._delete_request:
-            return
-        self._delete_request = None
-        self.status_message.emit("Bookmark deleted")
-        self.search()  # Refresh the list
-        self.bookmarks_updated.emit()
-
-    def _delete_error(self, request_id, failure):
-        """Handle deletion errors."""
-        if self._closed or request_id != self._delete_request:
-            return
-        self._delete_request = None
-        self.status_message.emit(error_text(failure))
-        logger.debug("Bookmark deletion failed", exc_info=failure)
 
     def cancel_all_tasks(self):
         """Cancel all pending tasks. Call this when closing the main window."""
-        if self._search_request is not None:
-            self._search_request.cancel()
-        if self._create_request is not None:
-            self._create_request.cancel()
-        if self._rename_request is not None:
-            self._rename_request.cancel()
-        if self._delete_request is not None:
-            self._delete_request.cancel()
+        for op in list(self._requests):
+            self._cancel_request(op)
         for task in tuple(self._tasks):
             task.cancel()
         self._closed = True
