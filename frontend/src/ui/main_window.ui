@@ -36,9 +36,9 @@ QPushButton#savePageButton:hover, QPushButton#captureButton:hover { background: 
 QPushButton#savePageButton:pressed, QPushButton#captureButton:pressed { background: #414f35; border-color: #414f35; }
 QPushButton:disabled { color: #92928e; }
 QLineEdit { background: #f1f1ee; border: 1px solid #cececa; border-radius: 8px; padding: 8px 12px; selection-background-color: #d7dfc8; }
-QWidget#sidebarArchivesPage, QWidget#sidebarBookmarksPage { background: #f4f4f1; }
+QWidget#sidebarArchivesPage { background: #f4f4f1; }
 QLabel#archiveHeading { background: transparent; font-size: 18px; font-weight: 500; }
-QLabel#archiveCount, QLabel#bookmarkCount, QLabel#snapshotDate, QLabel#offlineLabel, QLabel#previewLabel { background: transparent; color: #737370; font-size: 11px; }
+QLabel#archiveCount, QLabel#snapshotDate, QLabel#offlineLabel, QLabel#previewLabel { background: transparent; color: #737370; font-size: 11px; }
 QListWidget { border: none; background: #f4f4f1; padding: 3px; outline: 0; }
 QListWidget::item { border: 1px solid transparent; border-bottom-color: #dededb; border-radius: 8px; padding: 12px 40px 12px 12px; margin: 3px 0; }
 QListWidget::item:selected { background: #e3e8d6; color: #36442b; border-color: #b7c4a7; }
@@ -613,51 +613,6 @@ QToolTip { background: #f8f8f6; color: #292929; border: 1px solid #cececa; borde
                   </property>
                   <property name="accessibleName">
                    <string>Archived snapshots</string>
-                  </property>
-                 </widget>
-                </item>
-               </layout>
-              </widget>
-              <widget class="QWidget" name="sidebarBookmarksPage">
-               <property name="enabled">
-                <bool>true</bool>
-               </property>
-               <layout class="QVBoxLayout" name="verticalLayout_2">
-                <item>
-                 <widget class="QLabel" name="bookmarkCount">
-                  <property name="text">
-                   <string>0 bookmarks</string>
-                  </property>
-                 </widget>
-                </item>
-                <item>
-                 <layout class="QHBoxLayout" name="horizontalLayout_2">
-                  <item>
-                   <widget class="QLineEdit" name="bookmarkSearch">
-                    <property name="placeholderText">
-                     <string>Search by name...</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item>
-                   <widget class="QPushButton" name="newBookmarkButton">
-                    <property name="sizePolicy">
-                     <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
-                      <horstretch>0</horstretch>
-                      <verstretch>0</verstretch>
-                     </sizepolicy>
-                    </property>
-                    <property name="text">
-                     <string>+</string>
-                    </property>
-                   </widget>
-                  </item>
-                 </layout>
-                </item>
-                <item>
-                 <widget class="QListWidget" name="bookmarkList">
-                  <property name="enabled">
-                   <bool>false</bool>
                   </property>
                  </widget>
                 </item>

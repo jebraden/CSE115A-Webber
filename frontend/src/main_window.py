@@ -25,15 +25,10 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
     QDialog,
-    QDialogButtonBox,
-    QHBoxLayout,
     QLabel,
-    QLineEdit,
     QListWidgetItem,
     QMainWindow,
-    QRadioButton,
     QToolButton,
-    QVBoxLayout,
     QWidget,
     QSpinBox,
     QTabBar,
@@ -45,6 +40,8 @@ from PySide6.QtWidgets import (
 
 from .archive_viewer import ArchiveViewer
 from .archive_service import ArchiveService, ArchiveDocument, FileInfo
+from .bookmarks.bookmark_sidebar import BookmarkSidebar
+from .bookmarks.bookmark_dialogs import NewBookmarkDialog, RenameBookmarkDialog
 from .themes import stylesheet_for
 from .viewing import DEFAULTS, normalize_preferences
 from .integration_errors import error_text, snapshot_id
@@ -135,18 +132,14 @@ class MainWindow(QMainWindow):
         self._create_snapshot = create_snapshot
         self._closed = False
         self._search_request = self._capture_request = None
-        self._bookmark_search_request = None
-        self._bookmark_create_request = None
         self._bookmark_nav_request = None
+        self._bookmark_create_request = None
         self._document_requests = {}
         self._tasks = set()
         self._debounce = QTimer(self)
         self._debounce.setSingleShot(True)
         self._debounce.setInterval(debounce_ms)
         self._debounce.timeout.connect(self.search)
-        self._bookmark_debounce = QTimer(self)
-        self._bookmark_debounce.setSingleShot(True)
-        self._bookmark_debounce.timeout.connect(self.search_bookmarks)
         self._snapshot = None
         self._snapshots = []
         self._windows = {}
@@ -252,17 +245,26 @@ class MainWindow(QMainWindow):
         u.sidebarArchivesPage.layout().insertWidget(
             2, self.retry_search_button
         )
-        self.retry_bookmark_search_button = QPushButton(
-            "Retry search", u.sidebarBookmarksPage
+
+        # Initialize bookmark sidebar widget
+        self._bookmark_sidebar = BookmarkSidebar(self._service)
+        self._bookmark_sidebar.bookmark_activate.connect(
+            self._navigate_to_bookmark
         )
-        self.retry_bookmark_search_button.clicked.connect(
-            self.search_bookmarks
+        self._bookmark_sidebar.status_message.connect(
+            self.statusBar().showMessage
         )
-        self.retry_bookmark_search_button.hide()
-        self.ui.sidebarBookmarksPage.layout().insertWidget(
-            2, self.retry_bookmark_search_button
+        self._bookmark_sidebar.new_bookmark_requested.connect(
+            self._request_new_bookmark
         )
-        u.newBookmarkButton.clicked.connect(self._request_new_bookmark)
+        self._bookmark_sidebar.rename_bookmark_requested.connect(
+            self._rename_bookmark_dialog
+        )
+        self._bookmark_sidebar.delete_bookmark_requested.connect(
+            self._delete_bookmark_dialog
+        )
+        u.sidebarStack.addWidget(self._bookmark_sidebar)
+
         self.capture_progress = QProgressBar(u.sidebarArchivesPage)
         self.capture_progress.setRange(0, 0)
         self.capture_progress.hide()
@@ -282,7 +284,6 @@ class MainWindow(QMainWindow):
         u.crawlDepthInput.valueChanged.connect(self._capture_input_changed)
         u.crawlSameDomainCheck.toggled.connect(self._capture_input_changed)
         u.snapshotList.currentItemChanged.connect(self._select_item)
-        u.bookmarkList.currentItemChanged.connect(self._select_bookmark)
         u.pageButton.clicked.connect(self._show_content)
         u.rawButton.clicked.connect(self._show_content)
         u.openWindowButton.clicked.connect(
@@ -345,7 +346,7 @@ class MainWindow(QMainWindow):
         # Sidebar tabs
         for button, page in (
             (u.sidebarArchivesButton, u.sidebarArchivesPage),
-            (u.sidebarBookmarksButton, u.sidebarBookmarksPage),
+            (u.sidebarBookmarksButton, self._bookmark_sidebar),
         ):
             button.clicked.connect(
                 functools.partial(u.sidebarStack.setCurrentWidget, page)
@@ -355,7 +356,6 @@ class MainWindow(QMainWindow):
         u.resetSettingsButton.clicked.connect(self.reset_all_settings)
         self.update_viewing_preferences(persist=False)
         self.search()
-        self.search_bookmarks()
 
     def _start_task(self, coroutine, on_result, on_error):
         task = asyncio.get_event_loop().create_task(coroutine)
@@ -462,6 +462,7 @@ class MainWindow(QMainWindow):
             )
         )
         self.setStyleSheet(stylesheet_for(self._light_stylesheet, mode))
+        self._bookmark_sidebar.set_theme(mode)
         close_icon = QIcon(
             str(Path(__file__).with_name("ui") / "icons" / f"close-{mode}.svg")
         )
@@ -585,69 +586,6 @@ class MainWindow(QMainWindow):
         self.ui.archiveCount.setText("Searching…")
         self._debounce.start()
 
-    def _invalidate_bookmark_search(self):
-        if self._bookmark_search_request is not None:
-            self._bookmark_search_request.cancel()
-            self._bookmark_search_request = None
-        self.ui.bookmarkList.setEnabled(False)
-
-    def _schedule_bookmark_search(self):
-        self._invalidate_bookmark_search()
-        self.ui.bookmarkCount.setText("Searching…")
-        self._bookmark_debounce.start()
-
-    def search_bookmarks(self, *_):
-        if self._closed:
-            return
-        self._bookmark_debounce.stop()
-        self._invalidate_bookmark_search()
-        self.retry_bookmark_search_button.hide()
-        self.ui.bookmarkCount.setText("Searching…")
-        query = self.ui.bookmarkSearch.text().strip()
-        self._bookmark_search_request = self._start_task(
-            self._service.search_bookmarks(query),
-            self._bookmark_search_result,
-            self._bookmark_search_error,
-        )
-
-    def _bookmark_search_error(self, request_id, failure):
-        if self._closed or request_id != self._bookmark_search_request:
-            return
-        self._bookmark_search_request = None
-        self._bookmarks = []
-        self.ui.bookmarkList.clear()
-        self.ui.bookmarkList.setEnabled(True)
-        self.ui.bookmarkCount.setText("Could not load bookmarks")
-        self.retry_bookmark_search_button.show()
-        self.statusBar().showMessage(error_text(failure))
-        logger.debug("Bookmark search failed", exc_info=failure)
-
-    def _bookmark_search_result(self, request_id, bookmarks):
-        if self._closed or request_id != self._bookmark_search_request:
-            return
-        self._bookmark_search_request = None
-        u = self.ui
-        u.bookmarkList.blockSignals(True)
-        u.bookmarkList.clear()
-        self._bookmarks = bookmarks
-        for bookmark in self._bookmarks:
-            target = (
-                f"Snapshot: {bookmark.snapshot_id}"
-                if bookmark.snapshot_id
-                else f"File: {bookmark.file_id}"
-            )
-            text = f"{bookmark.name}\n{target}\nID: {bookmark.id}"
-            item = QListWidgetItem(text)
-            item.setData(Qt.ItemDataRole.UserRole, bookmark)
-            item.setToolTip(text)
-            item.setSizeHint(QSize(230, 80))
-            u.bookmarkList.addItem(item)
-        count = len(self._bookmarks)
-        u.bookmarkCount.setText(f"{count} bookmark{'s' if count != 1 else ''}")
-        u.bookmarkList.blockSignals(False)
-        u.bookmarkList.setEnabled(True)
-        self.statusBar().clearMessage()
-
     def search(self, *_):
         if self._closed:
             return
@@ -719,13 +657,6 @@ class MainWindow(QMainWindow):
             self.open_in_tab(item.data(Qt.ItemDataRole.UserRole))
             if self.ui.snapshotList.hasFocus():
                 self._position_popout(item)
-
-    def _select_bookmark(self, item, _previous):
-        """Handle bookmark selection and navigate to the target."""
-        if item is None:
-            return
-        bookmark = item.data(Qt.ItemDataRole.UserRole)
-        self._navigate_to_bookmark(bookmark)
 
     def _navigate_to_bookmark(self, bookmark):
         """Route to either snapshot or file navigation."""
@@ -825,64 +756,42 @@ class MainWindow(QMainWindow):
 
         state = self._tabs[self._active_tab_id]
         snapshot = state["snapshot"]
+        viewer = state["viewer"]
 
-        # Build default name from page title or URL
-        default_name = self.ui.pageTitle.text() or snapshot.url
+        # Get current URL from the webview
+        viewer_url = viewer.url().toString()
+        page_title = self.ui.pageTitle.text() or snapshot.url
 
-        # Build dialog
-        dialog = QDialog(self)
-        dialog.setWindowTitle("New Bookmark")
-        layout = QVBoxLayout(dialog)
-
-        # Name field
-        layout.addWidget(QLabel("Name:"))
-        name_edit = QLineEdit(default_name)
-        layout.addWidget(name_edit)
-
-        # Type selector
-        layout.addWidget(QLabel("Bookmark type:"))
-        type_layout = QHBoxLayout()
-        snapshot_radio = QRadioButton("Snapshot (entire archive)")
-        snapshot_radio.setChecked(True)
-        file_radio = QRadioButton("File (current page)")
-        type_layout.addWidget(snapshot_radio)
-        type_layout.addWidget(file_radio)
-        layout.addLayout(type_layout)
-
-        # Buttons
-        buttons = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Ok
-            | QDialogButtonBox.StandardButton.Cancel
+        dialog = NewBookmarkDialog(
+            snapshot_id=snapshot.id,
+            snapshot_url=snapshot.url,
+            viewer_url=viewer_url,
+            page_title=page_title,
+            parent=self,
         )
-        buttons.accepted.connect(dialog.accept)
-        buttons.rejected.connect(dialog.reject)
-        layout.addWidget(buttons)
 
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
 
-        name = name_edit.text().strip()
+        name = dialog.get_name()
         if not name:
             self.statusBar().showMessage("Bookmark name cannot be empty.")
             return
 
-        # Determine target
-        if file_radio.isChecked():
-            # Get current URL from the webview
-            viewer = state["viewer"]
-            current_url = viewer.url().toString()
-            # Start async task to find file and create bookmark
-            self._bookmark_create_request = self._start_task(
-                self._find_and_create_file_bookmark(
-                    name, snapshot.id, current_url
-                ),
-                self._bookmark_create_result,
-                self._bookmark_create_error,
+        target_type = dialog.get_target_type()
+        target_id = dialog.get_target_id()
+
+        if target_type == "snapshot":
+            # Create snapshot bookmark directly via the widget
+            self._bookmark_sidebar.create_bookmark(
+                name, snapshot_id=snapshot.id
             )
         else:
-            # Create snapshot bookmark directly
+            # Create file bookmark - need to find the file ID
             self._bookmark_create_request = self._start_task(
-                self._service.create_bookmark(name, snapshot_id=snapshot.id),
+                self._find_and_create_file_bookmark(
+                    name, snapshot.id, target_id
+                ),
                 self._bookmark_create_result,
                 self._bookmark_create_error,
             )
@@ -925,7 +834,7 @@ class MainWindow(QMainWindow):
             return
         self._bookmark_create_request = None
         self.statusBar().showMessage(f"Bookmark created: {bookmark_id}")
-        self.search_bookmarks()  # Refresh the list
+        self._bookmark_sidebar.search()  # Refresh the list
 
     def _bookmark_create_error(self, request_id, failure):
         """Handle bookmark creation errors."""
@@ -934,6 +843,35 @@ class MainWindow(QMainWindow):
         self._bookmark_create_request = None
         self.statusBar().showMessage(error_text(failure))
         logger.debug("Bookmark creation failed", exc_info=failure)
+
+    def _rename_bookmark_dialog(self, bookmark):
+        """Open a dialog to rename the bookmark."""
+        dialog = RenameBookmarkDialog(bookmark, parent=self)
+
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+
+        new_name = dialog.get_new_name()
+        if not new_name:
+            self.statusBar().showMessage("Bookmark name cannot be empty.")
+            return
+
+        # Delegate to bookmark sidebar widget
+        self._bookmark_sidebar.rename_bookmark(bookmark.id, new_name)
+
+    def _delete_bookmark_dialog(self, bookmark):
+        """Show confirmation dialog for deleting a bookmark."""
+        from PySide6.QtWidgets import QMessageBox
+        reply = QMessageBox.question(
+            self,
+            "Delete Bookmark",
+            f"Are you sure you want to delete \"{bookmark.name}\"?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        self._bookmark_sidebar.delete_bookmark(bookmark.id)
 
     def _activate_snapshot_tab(self, snapshot_id):
         """Switch to the tab containing this snapshot."""
@@ -1028,10 +966,9 @@ class MainWindow(QMainWindow):
             self._activate_tab(self.tab_bar.currentIndex())
         if state.pop("popout", False):
             self.open_in_window(state["snapshot"])
-        
+
         # If there's a pending file navigation, execute it now
-        if "pending_file_info" in state:
-            file_info = state.pop("pending_file_info")
+        if file_info := state.pop("pending_file_info", None):
             self._navigate_viewer_to_file(key, file_info)
 
     def _document_error(self, request_id, failure):
@@ -1224,6 +1161,7 @@ class MainWindow(QMainWindow):
             self._bookmark_create_request.cancel()
         if self._bookmark_nav_request is not None:
             self._bookmark_nav_request.cancel()
+        self._bookmark_sidebar.cancel_all_tasks()
         close_service = getattr(self._service, "close", None)
         if close_service is not None:
             close_service()

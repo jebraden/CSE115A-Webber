@@ -22,10 +22,10 @@ from frontend.src.archive_service import (
 async def test_mock_default_bookmarks_loaded():
     """Test that MockArchiveService loads DEMO_BOOKMARKS by default."""
     from frontend.src.archive_service import DEMO_BOOKMARKS
-    
+
     service = MockArchiveService()
     results = await service.search_bookmarks("")
-    
+
     assert len(results) == len(DEMO_BOOKMARKS)
     assert {b.id for b in results} == {b.id for b in DEMO_BOOKMARKS}
 
