@@ -10,6 +10,7 @@ def gui_asyncio_loop(request):
     if request.module.__name__.rsplit(".", 1)[-1] not in {
         "test_main_window",
         "test_central_integration",
+        "test_bookmark_sidebar",
     }:
         yield
         return

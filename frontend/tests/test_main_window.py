@@ -7,7 +7,7 @@ from PySide6.QtCore import QCoreApplication, QEvent, QSettings
 from PySide6.QtWidgets import QApplication, QWidget
 from frontend.src.archive_service import MockArchiveService, Snapshot
 from frontend.src import main_window
-from .async_support import until
+from .async_support import until, run
 
 
 class ViewerDouble(QWidget):
@@ -385,3 +385,199 @@ def test_tab_close_icon_is_centered_and_closes_correct_tab_after_move(window):
     button.click()
     assert window.tab_bar.count() == 1
     assert window._snapshot.id == "missing"
+
+
+# =============================================================================
+# _find_and_create_file_bookmark tests
+# =============================================================================
+
+class FileInfo:
+    """Simple data class representing file info for testing."""
+
+    def __init__(self, id, url, snapshot_id=None, filename=None):
+        self.id = id
+        self.url = url
+        self.snapshot_id = snapshot_id
+        self.filename = filename
+
+
+class FileBookmarkService:
+    """Mock service supporting file bookmark operations."""
+
+    def __init__(self, files=None, base_url="http://localhost:8080"):
+        self.files = files or []
+        self.base_url = base_url
+        self.created_bookmarks = []
+        self._bookmark_counter = 0
+
+    async def search_bookmarks(self, query):
+        return []
+
+    async def search_snapshots(self, query):
+        return []
+
+    async def list_files(self, snapshot_id):
+        return self.files
+
+    async def create_bookmark(self, name, *, snapshot_id=None, file_id=None):
+        self._bookmark_counter += 1
+        bookmark_id = f"bookmark-{self._bookmark_counter:03d}"
+        self.created_bookmarks.append(
+            {"name": name, "snapshot_id": snapshot_id, "file_id": file_id}
+        )
+        return bookmark_id
+
+
+def test_find_and_create_file_bookmark_matches_base_url_prefix(app, monkeypatch, tmp_path):
+    """Test matching when URL starts with base_url."""
+    monkeypatch.setattr(main_window, "ArchiveViewer", ViewerDouble)
+    files = [
+        FileInfo(id="file-1", url="/data/snap-1/page.html"),
+        FileInfo(id="file-2", url="/data/snap-1/assets.css"),
+    ]
+    service = FileBookmarkService(files, "http://localhost:8080")
+    settings = QSettings(
+        str(tmp_path / "settings.ini"), QSettings.Format.IniFormat
+    )
+    win = main_window.MainWindow(service, demo=True, settings=settings)
+    try:
+        result = run(
+            app,
+            win._find_and_create_file_bookmark(
+                "Test Bookmark",
+                "snap-1",
+                "http://localhost:8080/data/snap-1/page.html",
+            ),
+        )
+        assert result == "bookmark-001"
+        assert len(service.created_bookmarks) == 1
+        assert service.created_bookmarks[0]["file_id"] == "file-1"
+    finally:
+        win.close()
+
+
+def test_find_and_create_file_bookmark_matches_relative_path(app, monkeypatch, tmp_path):
+    """Test matching when URL is just the relative path."""
+    monkeypatch.setattr(main_window, "ArchiveViewer", ViewerDouble)
+    files = [
+        FileInfo(id="file-1", url="/data/snap-1/page.html"),
+        FileInfo(id="file-2", url="/data/snap-1/assets.css"),
+    ]
+    service = FileBookmarkService(files, "http://localhost:8080")
+    settings = QSettings(
+        str(tmp_path / "settings.ini"), QSettings.Format.IniFormat
+    )
+    win = main_window.MainWindow(service, demo=True, settings=settings)
+    try:
+        result = run(
+            app,
+            win._find_and_create_file_bookmark(
+                "Test Bookmark", "snap-1", "/data/snap-1/page.html"
+            ),
+        )
+        assert result == "bookmark-001"
+        assert service.created_bookmarks[0]["file_id"] == "file-1"
+    finally:
+        win.close()
+
+
+def test_find_and_create_file_bookmark_matches_exact_url(app, monkeypatch, tmp_path):
+    """Test matching when file_url equals the full URL."""
+    monkeypatch.setattr(main_window, "ArchiveViewer", ViewerDouble)
+    files = [
+        FileInfo(id="file-1", url="http://example.org/data/page.html"),
+    ]
+    service = FileBookmarkService(files, "http://localhost:8080")
+    settings = QSettings(
+        str(tmp_path / "settings.ini"), QSettings.Format.IniFormat
+    )
+    win = main_window.MainWindow(service, demo=True, settings=settings)
+    try:
+        result = run(
+            app,
+            win._find_and_create_file_bookmark(
+                "Test Bookmark", "snap-1", "http://example.org/data/page.html"
+            ),
+        )
+        assert result == "bookmark-001"
+        assert service.created_bookmarks[0]["file_id"] == "file-1"
+    finally:
+        win.close()
+
+
+def test_find_and_create_file_bookmark_raises_on_no_match(app, monkeypatch, tmp_path):
+    """Test that ValueError is raised when no file matches."""
+    import pytest
+
+    monkeypatch.setattr(main_window, "ArchiveViewer", ViewerDouble)
+    files = [
+        FileInfo(id="file-1", url="/data/snap-1/page.html"),
+    ]
+    service = FileBookmarkService(files, "http://localhost:8080")
+    settings = QSettings(
+        str(tmp_path / "settings.ini"), QSettings.Format.IniFormat
+    )
+    win = main_window.MainWindow(service, demo=True, settings=settings)
+    try:
+        with pytest.raises(ValueError, match="Current page not found in snapshot"):
+            run(
+                app,
+                win._find_and_create_file_bookmark(
+                    "Test Bookmark", "snap-1", "/data/snap-1/nonexistent.html"
+                ),
+            )
+        assert len(service.created_bookmarks) == 0
+    finally:
+        win.close()
+
+
+def test_find_and_create_file_bookmark_returns_first_match(app, monkeypatch, tmp_path):
+    """Test that only the first matching file is used."""
+    monkeypatch.setattr(main_window, "ArchiveViewer", ViewerDouble)
+    files = [
+        FileInfo(id="file-2", url="/data/snap-1/page.html"),
+        FileInfo(id="file-1", url="/data/snap-1/page.html"),  # Duplicate
+    ]
+    service = FileBookmarkService(files, "http://localhost:8080")
+    settings = QSettings(
+        str(tmp_path / "settings.ini"), QSettings.Format.IniFormat
+    )
+    win = main_window.MainWindow(service, demo=True, settings=settings)
+    try:
+        result = run(
+            app,
+            win._find_and_create_file_bookmark(
+                "Test Bookmark", "snap-1", "/data/snap-1/page.html"
+            ),
+        )
+        assert result == "bookmark-001"
+        assert service.created_bookmarks[0]["file_id"] == "file-2"  # First in list
+    finally:
+        win.close()
+
+
+def test_find_and_create_file_bookmark_matches_with_base_url_concatenation(
+    app, monkeypatch, tmp_path
+):
+    """Test matching when base_url + file_url matches the target URL."""
+    monkeypatch.setattr(main_window, "ArchiveViewer", ViewerDouble)
+    files = [
+        FileInfo(id="file-1", url="/page.html"),
+    ]
+    service = FileBookmarkService(files, "http://example.org/api")
+    settings = QSettings(
+        str(tmp_path / "settings.ini"), QSettings.Format.IniFormat
+    )
+    win = main_window.MainWindow(service, demo=True, settings=settings)
+    try:
+        # URL is base_url + file_url = "http://example.org/api/page.html"
+        result = run(
+            app,
+            win._find_and_create_file_bookmark(
+                "Test Bookmark", "snap-1", "http://example.org/api/page.html"
+            ),
+        )
+        assert result == "bookmark-001"
+        assert service.created_bookmarks[0]["file_id"] == "file-1"
+    finally:
+        win.close()

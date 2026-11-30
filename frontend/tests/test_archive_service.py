@@ -6,8 +6,21 @@ import re
 import httpx
 import pytest
 
-from frontend.src.api import APIError, Timespec, InternalServerError, WebberAPI
-from frontend.src.archive_service import ArchiveService
+from frontend.src.api import (
+    APIError,
+    BadResponseError,
+    Timespec,
+    InternalServerError,
+    WebberAPI,
+    FileRequestInformation,
+    FileResponseInformation,
+    GetFileResponse,
+)
+from frontend.src.archive_service import (
+    ArchiveService,
+    ArchiveDocument,
+    FileInfo,
+)
 from frontend.src.integration_errors import error_text
 
 
@@ -98,3 +111,260 @@ async def test_4_6_1_crawl_options_reach_shared_api_request(crawl):
         assert requests == [expected]
     finally:
         service.close()
+
+
+@pytest.mark.asyncio
+async def test_get_snapshot_by_id_success():
+    class API:
+        async def get_snapshot_info(self, key):
+            return SimpleNamespace(
+                id=key,
+                url="https://example.org/page",
+                start_time=Timespec(10, 0),
+                end_time=Timespec(20, 500000000),
+            )
+
+        async def aclose(self):
+            pass
+
+    service = ArchiveService(
+        "http://example.org", api_factory=lambda url, **kw: API()  # type: ignore[arg-type]
+    )
+    snapshot = await service.get_snapshot_by_id("snap-123")
+    assert snapshot.id == "snap-123"
+    assert snapshot.url == "https://example.org/page"
+    assert snapshot.archived_at.timestamp() == 20.5
+
+
+@pytest.mark.asyncio
+async def test_get_snapshot_by_id_uses_start_time_when_end_time_is_none():
+    class API:
+        async def get_snapshot_info(self, key):
+            return SimpleNamespace(
+                id=key,
+                url="https://example.org/page",
+                start_time=Timespec(10, 0),
+                end_time=None,
+            )
+
+        async def aclose(self):
+            pass
+
+    service = ArchiveService(
+        "http://example.org", api_factory=lambda url, **kw: API()  # type: ignore[arg-type]
+    )
+    snapshot = await service.get_snapshot_by_id("snap-456")
+    assert snapshot.id == "snap-456"
+    assert snapshot.archived_at.timestamp() == 10.0
+
+
+@pytest.mark.asyncio
+async def test_get_snapshot_by_id_invalid_response():
+    class API:
+        async def get_snapshot_info(self, key):
+            return SimpleNamespace(
+                id=key,
+                url="https://example.org/page",
+                start_time=None,
+                end_time=None,
+            )
+
+        async def aclose(self):
+            pass
+
+    service = ArchiveService(
+        "http://example.org", api_factory=lambda url, **kw: API()  # type: ignore[arg-type]
+    )
+    with pytest.raises(Exception):
+        await service.get_snapshot_by_id("snap-789")
+
+
+@pytest.mark.asyncio
+async def test_get_file_info_success():
+    class API:
+        async def get_file_info(self, key):
+            return SimpleNamespace(
+                id=key,
+                snapshot="snap-123",
+                url="/data/snap-123/page.html",
+                path="/page.html",
+            )
+
+        async def aclose(self):
+            pass
+
+    service = ArchiveService(
+        "http://example.org", api_factory=lambda url, **kw: API()  # type: ignore[arg-type]
+    )
+    file_info = await service.get_file_info("file-456")
+    assert file_info.id == "file-456"
+    assert file_info.snapshot_id == "snap-123"
+    assert file_info.url == "/data/snap-123/page.html"
+    assert file_info.filename == "page.html"
+
+
+@pytest.mark.asyncio
+async def test_get_file_info_uses_file_id_when_path_has_no_filename():
+    class API:
+        async def get_file_info(self, key):
+            return SimpleNamespace(
+                id=key,
+                snapshot="snap-123",
+                url="/data/snap-123/",
+                path="/",
+            )
+
+        async def aclose(self):
+            pass
+
+    service = ArchiveService(
+        "http://example.org", api_factory=lambda url, **kw: API()  # type: ignore[arg-type]
+    )
+    file_info = await service.get_file_info("file-789")
+    assert file_info.id == "file-789"
+    assert file_info.filename == "file-789"
+
+
+@pytest.mark.asyncio
+async def test_load_file_success():
+    class API:
+        async def get_file_info(self, key):
+            return SimpleNamespace(
+                id=key,
+                url="/data/snap-123/page.html",
+            )
+
+        async def get_file_data(self, key):
+            return httpx.Response(
+                200,
+                content=b"<html>file content</html>",
+                headers={"Content-Type": "text/html"},
+            )
+
+        async def aclose(self):
+            pass
+
+    service = ArchiveService(
+        "http://example.org", api_factory=lambda url, **kw: API()  # type: ignore[arg-type]
+    )
+    doc = await service.load_file("file-123")
+    assert doc.source == "<html>file content</html>"
+    assert doc.url == "http://example.org/data/snap-123/page.html"
+
+
+@pytest.mark.asyncio
+async def test_load_file_error_on_non_200():
+    class API:
+        async def get_file_info(self, key):
+            return SimpleNamespace(
+                id=key,
+                url="/data/snap-123/page.html",
+            )
+
+        async def get_file_data(self, key):
+            return httpx.Response(404, content=b"Not found")
+
+        async def aclose(self):
+            pass
+
+    service = ArchiveService(
+        "http://example.org", api_factory=lambda url, **kw: API()  # type: ignore[arg-type]
+    )
+    with pytest.raises(APIError) as exc_info:
+        await service.load_file("file-123")
+    assert exc_info.value.code == 404
+
+
+@pytest.mark.asyncio
+async def test_list_files_success():
+    class API:
+        async def get_snapshot_info(self, key):
+            return SimpleNamespace(
+                id=key,
+                files=["file-1", "file-2", "file-3"],
+            )
+
+        async def get_file_info(self, file_id):
+            return SimpleNamespace(
+                id=file_id,
+                snapshot="snap-123",
+                url=f"/data/snap-123/{file_id}.html",
+                path=f"/{file_id}.html",
+            )
+
+        async def aclose(self):
+            pass
+
+    service = ArchiveService(
+        "http://example.org", api_factory=lambda url, **kw: API()  # type: ignore[arg-type]
+    )
+    files = await service.list_files("snap-123")
+    assert len(files) == 3
+    assert files[0].id == "file-1"
+    assert files[0].filename == "file-1.html"
+    assert files[1].id == "file-2"
+    assert files[2].id == "file-3"
+
+
+@pytest.mark.asyncio
+async def test_list_files_empty():
+    class API:
+        async def get_snapshot_info(self, key):
+            return SimpleNamespace(
+                id=key,
+                files=[],
+            )
+
+        async def aclose(self):
+            pass
+
+    service = ArchiveService(
+        "http://example.org", api_factory=lambda url, **kw: API()  # type: ignore[arg-type]
+    )
+    files = await service.list_files("snap-456")
+    assert len(files) == 0
+
+
+@pytest.mark.asyncio
+async def test_list_files_uses_file_id_when_path_is_root():
+    class API:
+        async def get_snapshot_info(self, key):
+            return SimpleNamespace(
+                id=key,
+                files=["file-root"],
+            )
+
+        async def get_file_info(self, file_id):
+            return SimpleNamespace(
+                id=file_id,
+                snapshot="snap-123",
+                url="/data/snap-123/",
+                path="/",
+            )
+
+        async def aclose(self):
+            pass
+
+    service = ArchiveService(
+        "http://example.org", api_factory=lambda url, **kw: API()  # type: ignore[arg-type]
+    )
+    files = await service.list_files("snap-123")
+    assert len(files) == 1
+    assert files[0].filename == "file-root"
+
+
+@pytest.mark.asyncio
+async def test_get_snapshot_by_id_error_propagation():
+    class API:
+        async def get_snapshot_info(self, key):
+            raise APIError(404, '{"message":"Not found"}')
+
+        async def aclose(self):
+            pass
+
+    service = ArchiveService(
+        "http://example.org", api_factory=lambda url, **kw: API()  # type: ignore[arg-type]
+    )
+    with pytest.raises(APIError) as exc_info:
+        await service.get_snapshot_by_id("nonexistent")
+    assert exc_info.value.code == 404
