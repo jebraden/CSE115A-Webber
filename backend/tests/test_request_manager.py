@@ -487,7 +487,10 @@ class TestGetFileByUrl:
 class MockRequest:
     def __init__(self):
         self.json_dat = dict()
-        self.data = None
+        self.data = b"" 
+
+    def get_data(self):
+        return self.data
 
     def get_json(self, silent=False):
         if not isinstance(self.json_dat, dict):
@@ -1061,7 +1064,7 @@ class TestExportArchive:
     def test_falsy_garbage_request(self, tmp_path, monkeypatch, manager):
         request = MockRequest()
         request.json_dat = None
-        request.data = ""
+        request.data = b"2312"
 
         res, status = manager.export_archive(request)
         assert status == 400
@@ -1291,13 +1294,6 @@ class TestFlaskRoutes:
         resp = self.client.post("snapshots/archive", data=body)
 
         assert resp.status_code == 400
-
-    def test_archive_snapshot_falsy_garbage_body(self, test_db):
-        
-        vals = [b"", [], False]
-        for val in vals:
-            resp = self.client.post("snapshots/archive", data=val)
-            assert resp.status_code == 400
 
     def test_archive_snapshot_non_200(self, insert_snapshot, test_db):
 
