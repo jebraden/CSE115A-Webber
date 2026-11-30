@@ -236,3 +236,39 @@ def test_4_6_1_capture_options_survive_failure_and_allow_same_url_resave(windows
     until(app, lambda: window._capture_request is None)
     assert calls[-1] == ("https://example.org/", None)
     until(app, lambda: window._search_request is None)
+
+
+def test_4_6_2_capture_that_finishes_before_cancel_still_shows_saved(windows):
+    app, make = windows
+    capture_started = asyncio.Event()
+    cancel_started = asyncio.Event()
+    release_cancel = asyncio.Event()
+    ids = []
+
+    async def create(url, *, job_id):
+        ids.append(job_id)
+        capture_started.set()
+        await cancel_started.wait()
+        return "saved-first"
+
+    async def cancel(job_id):
+        ids.append(job_id)
+        cancel_started.set()
+        await release_cancel.wait()
+        return False
+
+    window = make(MockSnapshotService([]), create_snapshot=create, cancel_archive=cancel)
+    window.ui.savePageButton.setChecked(True)
+    window.ui.urlInput.setText("https://example.org/")
+    window.request_capture()
+    until(app, capture_started.is_set)
+    window.ui.cancelCaptureButton.click()
+
+    try:
+        until(app, lambda: window._capture_request is None)
+        assert len(ids) == 2 and ids[0] == ids[1]
+        assert window.ui.captureButton.text() == "Saved"
+    finally:
+        release_cancel.set()
+    until(app, lambda: not window._tasks)
+    assert window.ui.captureStatus.text() == "Page saved. Snapshot: saved-first"

@@ -3,6 +3,7 @@
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import urlsplit
+from uuid import uuid4
 import inspect
 import asyncio
 import logging
@@ -43,6 +44,7 @@ from .viewing import DEFAULTS, normalize_preferences
 from .archive_list.loader import load_snapshots
 from .archive_document import load_archive, display_archive
 from .integration_errors import error_text, snapshot_id
+from .api import APIError
 
 logger = logging.getLogger(__name__)
 
@@ -120,6 +122,7 @@ class MainWindow(QMainWindow):
         demo=False,
         settings=None,
         create_snapshot=None,
+        cancel_archive=None,
         debounce_ms=200,
     ):
         super().__init__()
@@ -128,6 +131,8 @@ class MainWindow(QMainWindow):
         )
         self._service = service
         self._create_snapshot = create_snapshot
+        self._cancel_archive = cancel_archive
+        self._capture_job_id = self._cancel_request = None
         self._closed = False
         self._search_request = self._capture_request = None
         self._document_requests = {}
@@ -226,9 +231,7 @@ class MainWindow(QMainWindow):
             lambda: u.mainStack.setCurrentWidget(u.statisticsPage)
         )
         u.savePageButton.toggled.connect(self._focus_capture)
-        u.cancelCaptureButton.clicked.connect(
-            lambda: u.savePageButton.setChecked(False)
-        )
+        u.cancelCaptureButton.clicked.connect(self.cancel_capture)
         u.captureButton.clicked.connect(self.request_capture)
         u.urlInput.returnPressed.connect(self.request_capture)
         u.searchInput.textChanged.connect(self._schedule_search)
@@ -494,6 +497,9 @@ class MainWindow(QMainWindow):
                 "depth": self.ui.crawlDepthInput.value(),
                 "top_level_only": self.ui.crawlSameDomainCheck.isChecked(),
             }
+        if self._cancel_archive is not None:
+            self._capture_job_id = str(uuid4())
+            options["job_id"] = self._capture_job_id
         self.capture_requested.emit(url)
         create = self._create_snapshot
 
@@ -513,13 +519,43 @@ class MainWindow(QMainWindow):
             operation(), self._capture_result, self._capture_error
         )
 
-    def _capture_result(self, request_id, value):
-        if self._closed or request_id != self._capture_request:
+    def cancel_capture(self):
+        if self._capture_job_id is None:
+            self.ui.savePageButton.setChecked(False)
             return
+        if self._cancel_request is not None:
+            return
+        self.ui.cancelCaptureButton.setEnabled(False)
+        self.ui.captureStatus.setText("Cancelling…")
+        self._cancel_request = self._start_task(
+            self._cancel_archive(self._capture_job_id),
+            self._cancel_result,
+            self._cancel_error,
+        )
+
+    def _cancel_result(self, request, accepted):
+        if request == self._cancel_request and not accepted:
+            self._cancel_error(request, None)
+
+    def _cancel_error(self, request, failure):
+        if request != self._cancel_request:
+            return
+        self._cancel_request = None
+        self.ui.cancelCaptureButton.setEnabled(True)
+        self.ui.captureStatus.setText("Could not confirm cancellation. Save still pending.")
+
+    def _finish_capture(self):
         self._capture_request = None
+        self._capture_job_id = self._cancel_request = None
         self.capture_progress.hide()
         self.ui.urlInput.setEnabled(True)
         self.ui.captureOptionsPanel.setEnabled(True)
+        self.ui.cancelCaptureButton.setEnabled(True)
+
+    def _capture_result(self, request_id, value):
+        if self._closed or request_id != self._capture_request:
+            return
+        self._finish_capture()
         self.ui.captureButton.setText("Saved")
         self.ui.captureButton.setEnabled(False)
         self.ui.captureStatus.setText("Page saved. Snapshot: " + value)
@@ -528,15 +564,16 @@ class MainWindow(QMainWindow):
     def _capture_error(self, request_id, failure):
         if self._closed or request_id != self._capture_request:
             return
-        self._capture_request = None
-        self.capture_progress.hide()
-        self.ui.urlInput.setEnabled(True)
-        self.ui.captureOptionsPanel.setEnabled(True)
+        self._finish_capture()
         self.ui.captureButton.setEnabled(True)
-        self.ui.captureButton.setText("Retry")
-        self.ui.captureStatus.setText(error_text(failure) + " URL kept.")
+        if isinstance(failure, APIError) and failure.code == 409:
+            self.ui.captureButton.setText("Save page")
+            self.ui.captureStatus.setText("Cancelled. URL and options kept.")
+        else:
+            self.ui.captureButton.setText("Retry")
+            self.ui.captureStatus.setText(error_text(failure) + " URL kept.")
+            logger.debug("Archive request failed", exc_info=failure)
         self.ui.urlInput.setFocus()
-        logger.debug("Archive request failed", exc_info=failure)
 
     def _invalidate_search(self):
         if self._search_request is not None:

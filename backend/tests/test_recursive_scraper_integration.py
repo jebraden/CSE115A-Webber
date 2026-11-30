@@ -65,6 +65,9 @@ class FakePage:
     def on(self, event, callback):
         self.handlers[event] = callback
 
+    def remove_listener(self, event, callback):
+        assert self.handlers.pop(event) == callback
+
     async def goto(self, url, wait_until: str = None):
         self.current_url = url
         request = FakeRequest(url)

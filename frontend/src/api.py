@@ -436,6 +436,7 @@ class WebberAPI:
         *,
         headers: dict[str, list[str]] = {},
         crawl: dict[str, bool | int] | None = None,
+        job_id: str | None = None,
     ) -> str:
         """Make a request to the `/snapshots/create` endpoint.
 
@@ -444,6 +445,7 @@ class WebberAPI:
         method -- HTTP request method
         headers -- HTTP request headers
         crawl -- optional backend crawl configuration; omitted by default
+        job_id -- optional UUID for cancelling this request
 
         Returns: the ID of the new snapshot
         """
@@ -453,6 +455,8 @@ class WebberAPI:
         }
         if crawl is not None:
             payload["crawl"] = crawl
+        if job_id is not None:
+            payload["job_id"] = job_id
         resp = await self._request(
             "POST", "/snapshots/create", ContentType.JSON, payload,
         )
@@ -464,6 +468,16 @@ class WebberAPI:
             return id
         except Exception as e:
             raise BadResponseError(resp.text) from e
+
+    async def cancel_archive(self, job_id: str) -> bool:
+        safe_id = urllib.parse.quote(job_id, safe="")
+        resp = await self._request(
+            "POST", f"/snapshots/jobs/{safe_id}/cancel", ContentType.EMPTY,
+        )
+        if resp.status_code == 404:
+            return False
+        self._check_status_code(resp, 202)
+        return True
 
     async def delete_snapshot(self, id: str):
         """Delete the snapshot named by ID.

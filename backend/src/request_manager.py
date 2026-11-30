@@ -83,7 +83,7 @@ class RequestManager:
         else:
             return None
 
-    def create_snapshot(self, request) -> tuple[dict, int]:
+    def create_snapshot(self, request, *, job=None) -> tuple[dict, int]:
         payload = request.get_json(silent=True)
         res = self._json_check(payload)
         if res:
@@ -132,7 +132,21 @@ class RequestManager:
         # Currently on GET explicitly supported
         scraper = PageScraper(db_conn=self.db, hyperlink_rules=rules)
         try:
-            snap_id = asyncio.run(scraper.archive_page(url))
+            if job is None:
+                snap_id = asyncio.run(scraper.archive_page(url))
+            else:
+                scraper.defer_commit = True
+                snap_id = asyncio.run(job.run(scraper.archive_page, url))
+                if isinstance(snap_id, str) and snap_id:
+                    job.commit(self.db)
+        except asyncio.CancelledError:
+            self.db.rollback()
+            try:
+                scraper.discard_files()
+            except OSError:
+                logger.exception("Unable to remove cancelled archive files")
+                return self.internal_server_error("Could not remove the partial archive files.")
+            return {"message": "Archiving cancelled."}, 409
         except TimeoutError, ScrapeTimeout:
             self.db.rollback()
             return {

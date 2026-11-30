@@ -28,7 +28,7 @@ class ArchiveService:
         if self.wait_ready is not None:
             await self.wait_ready()
 
-    async def _network(self, method, *args):
+    async def _network(self, method, *args, read_timeout=150):
         await self._ready()
         # QtAsyncio implements task/executor APIs, not socket transports.
         # A bounded standard executor avoids QtAsyncio's executor wrapper,
@@ -36,7 +36,7 @@ class ArchiveService:
         def request():
             async def run():
                 api = self.api_factory(
-                    self.base_url, timeout=httpx.Timeout(150, connect=5), trust_env=False
+                    self.base_url, timeout=httpx.Timeout(150, connect=5, read=read_timeout), trust_env=False
                 )
                 try:
                     return await getattr(self, method)(api, *args)
@@ -81,12 +81,30 @@ class ArchiveService:
         return sorted((value for value in snapshots if value is not None),
                       key=lambda value: (value.archived_at, value.id), reverse=True)
 
-    async def create_snapshot(self, url, *, crawl=None):
-        """Save a URL with optional backend crawl rules."""
-        return await self._network("_create_snapshot", url, crawl)
+    async def create_snapshot(self, url, *, crawl=None, job_id=None):
+        """Save a URL with optional backend crawl rules and cancellation."""
+        # Keep waiting for the final result while the user can still cancel.
+        return await self._network(
+            "_create_snapshot", url, crawl, job_id,
+            read_timeout=None if job_id is not None else 150,
+        )
 
-    async def _create_snapshot(self, api, url, crawl):
-        return await api.create_snapshot(url, "GET", crawl=crawl)
+    async def _create_snapshot(self, api, url, crawl, job_id):
+        if job_id is None:
+            return await api.create_snapshot(url, "GET", crawl=crawl)
+        return await api.create_snapshot(url, "GET", crawl=crawl, job_id=job_id)
+
+    async def cancel_archive(self, job_id):
+        return await self._network("_cancel_archive", job_id)
+
+    async def _cancel_archive(self, api, job_id):
+        # The cancel request can arrive just before the save registers its ID.
+        async with asyncio.timeout(5):
+            for _ in range(10):
+                if await api.cancel_archive(job_id):
+                    return True
+                await asyncio.sleep(0.1)
+        return False
 
     async def _load_archive(self, api, snapshot):
         details = await api.get_snapshot_info(snapshot.id)

@@ -32,7 +32,7 @@ def main(argv=None):
         nonlocal runtime, window
         if options.demo:
             service = MockSnapshotService(UI_DEMO_SNAPSHOTS)
-            create = None
+            create = cancel = None
         else:
             if options.backend_url:
                 base_url = options.backend_url
@@ -44,7 +44,8 @@ def main(argv=None):
             service = ArchiveService(base_url,
                 wait_ready=runtime.wait_ready if runtime else None)
             create = service.create_snapshot
-        window = MainWindow(service, create_snapshot=create, demo=options.demo)
+            cancel = service.cancel_archive
+        window = MainWindow(service, create_snapshot=create, cancel_archive=cancel, demo=options.demo)
         window.show()
 
     try:
