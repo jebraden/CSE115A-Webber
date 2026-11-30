@@ -880,7 +880,7 @@ class RequestManager:
                 return res
             try:
                 # If the payload is just empty dict we let it through
-                if len(payload) == 0:
+                if len(payload) != 0:
                     to_archive = _type_checked_get(payload, "archive", str, None)
             except TypeError as e:
                 return self.bad_request(str(e))
