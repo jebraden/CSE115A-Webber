@@ -3,7 +3,7 @@
 from enum import Enum
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Optional
+from typing import Any, Callable, Coroutine, Optional
 import asyncio
 import logging
 
@@ -16,7 +16,7 @@ from PySide6.QtCore import (
     QTimer,
 )
 from PySide6.QtUiTools import QUiLoader
-from PySide6.QtGui import QPainter
+from PySide6.QtGui import QPainter, QPaintEvent, QMouseEvent
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -46,7 +46,7 @@ class BookmarkOperation(Enum):
 class ElidedLabel(QLabel):
     """QLabel that elides text with ellipsis when it exceeds the widget width."""
 
-    def paintEvent(self, event):
+    def paintEvent(self, event: QPaintEvent):
         metrics = self.fontMetrics()
         width = self.width()
 
@@ -133,7 +133,7 @@ class BookmarkRow(QWidget):
         layout.addWidget(self._label)
         layout.addLayout(button_layout)
 
-    def mouseReleaseEvent(self, event):
+    def mouseReleaseEvent(self, event: QMouseEvent):
         if (
             event.button() == Qt.MouseButton.LeftButton
             and self.rect().contains(event.position().toPoint())
@@ -173,9 +173,9 @@ class BookmarkSidebar(QWidget):
         self._closed = False
 
         # Task tracking
-        self._requests: dict[BookmarkOperation, asyncio.Task] = {}
-        self._tasks: set[asyncio.Task] = set()
-        self._bookmarks = []
+        self._requests: dict[BookmarkOperation, asyncio.Task[Any]] = {}
+        self._tasks: set[asyncio.Task[Any]] = set()
+        self._bookmarks: list[Bookmark] = []
 
         # Debounce timer for search
         self._debounce = QTimer(self)
@@ -223,7 +223,7 @@ class BookmarkSidebar(QWidget):
         self.ui.bookmarkList.horizontalScrollBar().setEnabled(False)
         self.ui.retryButton.hide()
 
-    def set_theme(self, mode):
+    def set_theme(self, mode: str):
         """Apply the specified theme (light or dark)."""
         mode = mode if mode in ("light", "dark") else "light"
         self._loaded_ui.setStyleSheet(
@@ -236,13 +236,19 @@ class BookmarkSidebar(QWidget):
         self.ui.bookmarkSearch.returnPressed.connect(self.search)
         self.ui.newBookmarkButton.clicked.connect(self._on_new_clicked)
 
-    def _start_task(self, op: BookmarkOperation, coroutine, on_result, on_error):
+    def _start_task(
+        self,
+        op: BookmarkOperation,
+        coroutine: Coroutine[Any, Any, Any],
+        on_result: Callable[[asyncio.Task[Any], Any], None],
+        on_error: Callable[[asyncio.Task[Any], BaseException], None],
+    ) -> asyncio.Task[Any]:
         """Helper to manage async tasks with request tracking."""
         task = asyncio.get_event_loop().create_task(coroutine)
         self._tasks.add(task)
         self._requests[op] = task
 
-        def completed(task):
+        def completed(task: asyncio.Task[Any]) -> None:
             self._tasks.discard(task)
             if task.cancelled():
                 return
@@ -264,20 +270,26 @@ class BookmarkSidebar(QWidget):
             self._requests[op].cancel()
             del self._requests[op]
 
-    def _mutation_succeeded(self, message: str):
+    def _mutation_succeeded(
+        self, message: str
+    ) -> Callable[[asyncio.Task[Any], Any], None]:
         """Factory for mutation success handlers."""
 
-        def handler(request_id, result):
+        def handler(request_id: asyncio.Task[Any], result: Any) -> None:
             self.status_message.emit(message)
             self.search()
             self.bookmarks_updated.emit()
 
         return handler
 
-    def _mutation_failed(self, operation: str):
+    def _mutation_failed(
+        self, operation: str
+    ) -> Callable[[asyncio.Task[Any], BaseException], None]:
         """Factory for mutation failure handlers."""
 
-        def handler(request_id, failure):
+        def handler(
+            request_id: asyncio.Task[Any], failure: BaseException
+        ) -> None:
             self.status_message.emit(error_text(failure))
             logger.debug(f"Bookmark {operation} failed", exc_info=failure)
 
@@ -319,7 +331,7 @@ class BookmarkSidebar(QWidget):
             if widget := item.widget():
                 widget.deleteLater()
 
-    def _search_error(self, request_id, failure):
+    def _search_error(self, request_id: asyncio.Task[Any], failure: Exception):
         """Handle search errors."""
         self._bookmarks = []
         self._clear_rows()
@@ -329,7 +341,9 @@ class BookmarkSidebar(QWidget):
         self.status_message.emit(error_text(failure))
         logger.debug("Bookmark search failed", exc_info=failure)
 
-    def _search_result(self, request_id, bookmarks):
+    def _search_result(
+        self, request_id: asyncio.Task[Any], bookmarks: list[Bookmark]
+    ):
         """Handle successful search."""
         self._clear_rows()
         self._bookmarks = bookmarks
@@ -347,7 +361,7 @@ class BookmarkSidebar(QWidget):
         )
         self.ui.bookmarkList.setEnabled(True)
 
-    def _on_row_clicked(self, bookmark):
+    def _on_row_clicked(self, bookmark: Optional[Bookmark]):
         """Handle bookmark row click."""
         if bookmark is None:
             return
@@ -357,11 +371,11 @@ class BookmarkSidebar(QWidget):
         """Handle new bookmark button click."""
         self.new_bookmark_requested.emit()
 
-    def _on_rename_clicked(self, bookmark):
+    def _on_rename_clicked(self, bookmark: Bookmark):
         """Handle rename button click."""
         self.rename_bookmark_requested.emit(bookmark)
 
-    def _on_delete_clicked(self, bookmark):
+    def _on_delete_clicked(self, bookmark: Bookmark):
         """Handle delete button click."""
         self.delete_bookmark_requested.emit(bookmark)
 
