@@ -875,23 +875,15 @@ class RequestManager:
         to_archive = "ALL"
         if payload:
             res = self._json_check(payload)
-<<<<<<< HEAD
-            if res: return res
+            if res: 
+                return res
             try:
-                to_archive = _type_checked_get(payload, "archive", str, to_archive)
+                to_archive = _type_checked_get(payload, "archive", str, None)
             except(KeyError, TypeError) as e:
                 return self.bad_request(str(e))
 
-=======
-            if res: 
-                return res
-            raw_to_archive = payload.get("archive", None)
-            if raw_to_archive is None:
+            if to_archive is None:
                 return self.bad_request("export_archive expects request body to contain 'archive: <export-type>' if non-empty body is provided")
-            if not isinstance(raw_to_archive, str):
-                return self.bad_request("export_archive expects the archive field (if provided) to be a string")
-            to_archive = raw_to_archive
->>>>>>> c78352b (Add explicit error message for non-empty incorrect request bodyw)
 
         tmp_archive, status = self._gen_temp_archive(to_archive)
         match status:
@@ -1134,11 +1126,11 @@ class RequestManager:
         if self._malicious_id(to_archive):
             return (None, 400)
 
-        path = base_dir
+        path = BASE_DIR
         archiving_all = True
 
         if to_archive.upper() != "ALL":
-            path = os.path.join(base_dir, to_archive)
+            path = os.path.join(BASE_DIR, to_archive)
             archiving_all = False
             if not os.path.isdir(path):
                 return (None, 404)
@@ -1158,12 +1150,12 @@ class RequestManager:
                         backup_db_file.close()
 
                 for root, dirs, files in os.walk(path):
-                    at_base = root == base_dir
+                    at_base = root == BASE_DIR
                     for filename in files:
                         if at_base and ".db" in filename:
                             continue
                         path = os.path.join(root, filename)
-                        zip_path = os.path.relpath(path, base_dir)
+                        zip_path = os.path.relpath(path, BASE_DIR)
                         zip_file.write(path, zip_path)
 
             zip_archive.seek(0)
@@ -1178,10 +1170,9 @@ class RequestManager:
         Callers must ensure they close the returned file
         """
 
-        with RequestManager.write_lock:
-            tmp_file = tempfile.NamedTemporaryFile(mode="w+b")
-            with sqlite3.connect(tmp_file.name) as dest_db:
-                self.db.backup(dest_db)
+        tmp_file = tempfile.NamedTemporaryFile(mode="w+b")
+        with sqlite3.connect(tmp_file.name) as dest_db:
+            self.db.backup(dest_db)
         return tmp_file
 
 

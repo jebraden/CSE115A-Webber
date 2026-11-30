@@ -82,7 +82,6 @@ def create_app(
 
     @app.route("/snapshots/archive", methods=["POST"])
     def archive_snapshots():
-        manager = RequestManager(db_conn=snapshot_conn)
         with RequestManager(DB_PATH) as manager:
             resp = manager.export_archive(request)
             status = resp[1]

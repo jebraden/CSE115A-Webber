@@ -970,14 +970,12 @@ class TestGetFileInfo:
         }
 
 class TestGenTempArchive:
-    def test_archive_snapshot(self, tmp_path, monkeypatch, test_db):
-        monkeypatch.setattr("src.request_manager.base_dir", str(tmp_path))
-
+    def test_archive_snapshot(self, tmp_path, monkeypatch, manager):
         path = tmp_path / "snap-1" / "test.html"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"hello")
 
-        manager = RequestManager()
+        manager = RequestManager(test_db)
         tmp_archive, status = manager._gen_temp_archive("snap-1")
 
         try:
@@ -991,23 +989,15 @@ class TestGenTempArchive:
         finally:
             tmp_archive.close()
 
-    def test_archive_evil_snapshot(self, tmp_path, monkeypatch, insert_snapshot, test_db):
-        monkeypatch.setattr("src.request_manager.base_dir", str(tmp_path))
-
-        manager = RequestManager()
+    def test_archive_evil_snapshot(self, tmp_path, monkeypatch, insert_snapshot, manager):
         _, status = manager._gen_temp_archive("./../escaped")
         assert status == 400
 
-    def test_archive_no_exist_snapshot(self, tmp_path, monkeypatch, test_db):
-        monkeypatch.setattr("src.request_manager.base_dir", str(tmp_path))
-
-        manager = RequestManager()
+    def test_archive_no_exist_snapshot(self, tmp_path, monkeypatch, manager):
         _, status = manager._gen_temp_archive("not-found")
         assert status == 404
 
-    def test_archive_all(self, tmp_path, monkeypatch, insert_snapshot, test_conn, test_db):
-        monkeypatch.setattr("src.request_manager.base_dir", str(tmp_path))
-
+    def test_archive_all(self, tmp_path, monkeypatch, insert_snapshot, manager):
         snaps = 4
 
         for i in range(4):
@@ -1019,29 +1009,24 @@ class TestGenTempArchive:
             path2.parent.mkdir(parents=True, exist_ok=True)
             path2.write_bytes(b"hello")
 
-        manager = RequestManager(db_conn=test_conn)
         tmp_archive, status = manager._gen_temp_archive("ALL")
 
-        try:
-            assert status == 200
+        assert status == 200
 
-            with zipfile.ZipFile(tmp_archive) as zip_file:
-                expected = ["archive.db"]
-                for i in range(snaps):
-                    expected.append(str(f"snap-{i}/somedir/test.html"))
-                    expected.append(str(f"snap-{i}/somedir2/test2.html"))
+        with zipfile.ZipFile(tmp_archive) as zip_file:
+            expected = ["archive.db"]
+            for i in range(snaps):
+                expected.append(str(f"snap-{i}/somedir/test.html"))
+                expected.append(str(f"snap-{i}/somedir2/test2.html"))
 
-                assert set(zip_file.namelist()) == set(expected)
+            assert set(zip_file.namelist()) == set(expected)
                 
-                for i in range(snaps):
-                    assert zip_file.read(f"snap-{i}/somedir/test.html") == b"hello"
-        finally:
-            tmp_archive.close()
+            for i in range(snaps):
+                assert zip_file.read(f"snap-{i}/somedir/test.html") == b"hello"
 
     def test_archive_snapshot_only_take_specificed(
-            self, tmp_path, monkeypatch, insert_snapshot, test_conn, test_db
+            self, tmp_path, monkeypatch, insert_snapshot, manager
         ):
-        monkeypatch.setattr("src.request_manager.base_dir", str(tmp_path))
 
         snaps = 4
 
@@ -1054,7 +1039,6 @@ class TestGenTempArchive:
             path2.parent.mkdir(parents=True, exist_ok=True)
             path2.write_bytes(b"hello")
 
-        manager = RequestManager(db_conn=test_conn)
         tmp_archive, status = manager._gen_temp_archive("snap-1")
 
         try:
@@ -1072,9 +1056,7 @@ class TestGenTempArchive:
 class TestExportArchive:
 
 
-    def test_ALL_default(self, tmp_path, monkeypatch, test_db):
-        monkeypatch.setattr("src.request_manager.base_dir", str(tmp_path))
-        manager = RequestManager()
+    def test_ALL_default(self, tmp_path, monkeypatch, manager):
         request = MockRequest()
         request.json_dat = dict()
 
@@ -1090,10 +1072,7 @@ class TestExportArchive:
         assert status == 200
         assert res["option"] == "ALL"
 
-    def test_200_for_ALL(self, tmp_path, monkeypatch, insert_snapshot, test_db):
-        monkeypatch.setattr("src.request_manager.base_dir", str(tmp_path))
-    
-        manager = RequestManager()
+    def test_200_for_ALL(self, tmp_path, monkeypatch, insert_snapshot, manager): 
         request = MockRequest()
         request.json_dat = {
             "archive": "ALL"
@@ -1112,10 +1091,7 @@ class TestExportArchive:
         assert res["res"].read() == b"Fake Archive"
         assert res["option"] == "ALL"
 
-    def test_200_for_str_ids(self, tmp_path, monkeypatch, insert_snapshot, test_db):
-        monkeypatch.setattr("src.request_manager.base_dir", str(tmp_path))
-    
-        manager = RequestManager()
+    def test_200_for_str_ids(self, tmp_path, monkeypatch, insert_snapshot, manager):
         request = MockRequest()
         request.json_dat = {
             "archive": "snap-1"
@@ -1134,10 +1110,7 @@ class TestExportArchive:
         assert res["res"].read() == b"Fake Archive"
         assert res["option"] == "snap-1"
 
-    def test_400_for_non_str_input(self, tmp_path, monkeypatch, insert_snapshot, test_db):
-        monkeypatch.setattr("src.request_manager.base_dir", str(tmp_path))
-    
-        manager = RequestManager()
+    def test_400_for_non_str_input(self, tmp_path, monkeypatch, insert_snapshot, manager):
         request = MockRequest()
         request.json_dat = {
             "archive": 32
