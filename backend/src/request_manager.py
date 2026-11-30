@@ -879,7 +879,7 @@ class RequestManager:
                 return res
             try:
                 to_archive = _type_checked_get(payload, "archive", str, None)
-            except(KeyError, TypeError) as e:
+            except TypeError as e:
                 return self.bad_request(str(e))
 
             if to_archive is None:
@@ -1152,6 +1152,10 @@ class RequestManager:
                 for root, dirs, files in os.walk(path):
                     at_base = root == BASE_DIR
                     for filename in files:
+                        # Because of how files are stored, archive.db (our db) 
+                        # is the only db file that can be in the BASE_DIR
+                        # Thus we know a db file there is ours and should not be included
+                        # DB included if needed separately as seen above.
                         if at_base and ".db" in filename:
                             continue
                         path = os.path.join(root, filename)
