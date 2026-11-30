@@ -1,6 +1,7 @@
 """Dialog classes for bookmark creation and renaming."""
 
 from typing import Optional
+from enum import Enum, auto
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
@@ -15,6 +16,11 @@ from PySide6.QtWidgets import (
 )
 
 from ..archive_service import Bookmark, ArchiveService
+
+
+class BookmarkTargetType(Enum):
+    SNAPSHOT = auto()
+    FILE = auto()
 
 
 class NewBookmarkDialog(QDialog):
@@ -97,11 +103,15 @@ class NewBookmarkDialog(QDialog):
         """Return the bookmark name entered by the user."""
         return self.name_edit.text().strip()
 
-    def get_target_type(self) -> str:
+    def get_target_type(self) -> BookmarkTargetType:
         """
         Return the target type: "snapshot" or "file".
         """
-        return "snapshot" if self.snapshot_radio.isChecked() else "file"
+        return (
+            BookmarkTargetType.SNAPSHOT
+            if self.snapshot_radio.isChecked()
+            else BookmarkTargetType.FILE
+        )
 
     def get_target_id(self) -> str:
         """
@@ -109,7 +119,7 @@ class NewBookmarkDialog(QDialog):
         For snapshot bookmarks, returns snapshot_id.
         For file bookmarks, returns the viewer URL for later resolution.
         """
-        if self.get_target_type() == "snapshot":
+        if self.get_target_type() == BookmarkTargetType.SNAPSHOT:
             return self._snapshot_id
         return self._viewer_url or ""
 

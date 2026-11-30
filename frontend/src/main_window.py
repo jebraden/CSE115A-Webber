@@ -41,7 +41,11 @@ from PySide6.QtWidgets import (
 from .archive_viewer import ArchiveViewer
 from .archive_service import ArchiveService, ArchiveDocument, FileInfo
 from .bookmarks.bookmark_sidebar import BookmarkSidebar
-from .bookmarks.bookmark_dialogs import NewBookmarkDialog, RenameBookmarkDialog
+from .bookmarks.bookmark_dialogs import (
+    NewBookmarkDialog,
+    RenameBookmarkDialog,
+    BookmarkTargetType,
+)
 from .themes import stylesheet_for
 from .viewing import DEFAULTS, normalize_preferences
 from .integration_errors import error_text, snapshot_id
@@ -781,7 +785,7 @@ class MainWindow(QMainWindow):
         target_type = dialog.get_target_type()
         target_id = dialog.get_target_id()
 
-        if target_type == "snapshot":
+        if target_type == BookmarkTargetType.SNAPSHOT:
             # Create snapshot bookmark directly via the widget
             self._bookmark_sidebar.create_bookmark(
                 name, snapshot_id=snapshot.id
@@ -862,10 +866,11 @@ class MainWindow(QMainWindow):
     def _delete_bookmark_dialog(self, bookmark):
         """Show confirmation dialog for deleting a bookmark."""
         from PySide6.QtWidgets import QMessageBox
+
         reply = QMessageBox.question(
             self,
             "Delete Bookmark",
-            f"Are you sure you want to delete \"{bookmark.name}\"?",
+            f'Are you sure you want to delete "{bookmark.name}"?',
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
