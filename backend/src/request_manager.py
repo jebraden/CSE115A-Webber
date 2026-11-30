@@ -873,12 +873,15 @@ class RequestManager:
     def export_archive(self, request) -> tuple[dict, int]:
         payload = request.get_json(silent=True)
         to_archive = "ALL"
-        if payload or request.get_data():
+        # the len branch is for a truly empty request
+        if payload is not None or len(request.get_data()) != 0:
             res = self._json_check(payload)
             if res: 
                 return res
             try:
-                to_archive = _type_checked_get(payload, "archive", str, None)
+                # If the payload is just empty dict we let it through
+                if len(payload) == 0:
+                    to_archive = _type_checked_get(payload, "archive", str, None)
             except TypeError as e:
                 return self.bad_request(str(e))
 
