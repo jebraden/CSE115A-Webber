@@ -487,8 +487,11 @@ class TestGetFileByUrl:
 class MockRequest:
     def __init__(self):
         self.json_dat = dict()
+        self.data = None
 
     def get_json(self, silent=False):
+        if not isinstance(self.json_dat, dict):
+            return None
         return self.json_dat
 
 
@@ -1055,6 +1058,29 @@ class TestGenTempArchive:
 
 class TestExportArchive:
 
+    def test_falsy_garbage_request(self, tmp_path, monkeypatch, manager):
+        request = MockRequest()
+        request.json_dat = None
+        request.data = ""
+
+        res, status = manager.export_archive(request)
+        assert status == 400
+
+    def test_empty_request(self, tmp_path, monkeypatch, manager):
+        request = MockRequest()
+        request.json_dat = None 
+
+        def mock_gen_tmp_archive(to_archive):
+            assert to_archive == "ALL"
+            return (io.BytesIO(b"Fake"), 200)
+
+        monkeypatch.setattr(
+            manager, "_gen_temp_archive", mock_gen_tmp_archive
+        )
+
+        res, status = manager.export_archive(request)
+        assert status == 200
+        assert res["option"] == "ALL"
 
     def test_ALL_default(self, tmp_path, monkeypatch, manager):
         request = MockRequest()
@@ -1259,6 +1285,19 @@ class TestFlaskRoutes:
         assert data == b"hello"
         assert stream[0].closed
 
+    def test_archive_snapshot_garbage_body(self, test_db):
+
+        body = b"1234"
+        resp = self.client.post("snapshots/archive", data=body)
+
+        assert resp.status_code == 400
+
+    def test_archive_snapshot_falsy_garbage_body(self, test_db):
+        
+        vals = [b"", [], False]
+        for val in vals:
+            resp = self.client.post("snapshots/archive", data=val)
+            assert resp.status_code == 400
 
     def test_archive_snapshot_non_200(self, insert_snapshot, test_db):
 

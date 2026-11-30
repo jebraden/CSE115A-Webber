@@ -873,7 +873,7 @@ class RequestManager:
     def export_archive(self, request) -> tuple[dict, int]:
         payload = request.get_json(silent=True)
         to_archive = "ALL"
-        if payload:
+        if payload or request.data is not None:
             res = self._json_check(payload)
             if res: 
                 return res
