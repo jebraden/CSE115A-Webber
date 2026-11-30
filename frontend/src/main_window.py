@@ -24,10 +24,16 @@ from PySide6.QtUiTools import QUiLoader
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
+    QDialog,
+    QDialogButtonBox,
+    QHBoxLayout,
     QLabel,
+    QLineEdit,
     QListWidgetItem,
     QMainWindow,
+    QRadioButton,
     QToolButton,
+    QVBoxLayout,
     QWidget,
     QSpinBox,
     QTabBar,
@@ -130,6 +136,7 @@ class MainWindow(QMainWindow):
         self._closed = False
         self._search_request = self._capture_request = None
         self._bookmark_search_request = None
+        self._bookmark_create_request = None
         self._bookmark_nav_request = None
         self._document_requests = {}
         self._tasks = set()
@@ -255,6 +262,7 @@ class MainWindow(QMainWindow):
         self.ui.sidebarBookmarksPage.layout().insertWidget(
             2, self.retry_bookmark_search_button
         )
+        u.newBookmarkButton.clicked.connect(self._request_new_bookmark)
         self.capture_progress = QProgressBar(u.sidebarArchivesPage)
         self.capture_progress.setRange(0, 0)
         self.capture_progress.hide()
@@ -809,6 +817,124 @@ class MainWindow(QMainWindow):
         )
         logger.debug("Bookmark navigation failed", exc_info=failure)
 
+    def _request_new_bookmark(self):
+        """Open a dialog to create a bookmark for the active archive."""
+        if self._active_tab_id is None:
+            self.statusBar().showMessage("No archive is open.")
+            return
+
+        state = self._tabs[self._active_tab_id]
+        snapshot = state["snapshot"]
+
+        # Build default name from page title or URL
+        default_name = self.ui.pageTitle.text() or snapshot.url
+
+        # Build dialog
+        dialog = QDialog(self)
+        dialog.setWindowTitle("New Bookmark")
+        layout = QVBoxLayout(dialog)
+
+        # Name field
+        layout.addWidget(QLabel("Name:"))
+        name_edit = QLineEdit(default_name)
+        layout.addWidget(name_edit)
+
+        # Type selector
+        layout.addWidget(QLabel("Bookmark type:"))
+        type_layout = QHBoxLayout()
+        snapshot_radio = QRadioButton("Snapshot (entire archive)")
+        snapshot_radio.setChecked(True)
+        file_radio = QRadioButton("File (current page)")
+        type_layout.addWidget(snapshot_radio)
+        type_layout.addWidget(file_radio)
+        layout.addLayout(type_layout)
+
+        # Buttons
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok
+            | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+
+        name = name_edit.text().strip()
+        if not name:
+            self.statusBar().showMessage("Bookmark name cannot be empty.")
+            return
+
+        # Determine target
+        if file_radio.isChecked():
+            # Get current URL from the webview
+            viewer = state["viewer"]
+            current_url = viewer.url().toString()
+            # Start async task to find file and create bookmark
+            self._bookmark_create_request = self._start_task(
+                self._find_and_create_file_bookmark(
+                    name, snapshot.id, current_url
+                ),
+                self._bookmark_create_result,
+                self._bookmark_create_error,
+            )
+        else:
+            # Create snapshot bookmark directly
+            self._bookmark_create_request = self._start_task(
+                self._service.create_bookmark(name, snapshot_id=snapshot.id),
+                self._bookmark_create_result,
+                self._bookmark_create_error,
+            )
+
+    async def _find_and_create_file_bookmark(
+        self, name: str, snapshot_id: str, url: str
+    ) -> str:
+        """Find the file matching the URL and create the bookmark."""
+        files = await self._service.list_files(snapshot_id)
+
+        # Match URL to file (accounting for base_url prefix)
+        base_url = self._service.base_url
+
+        # Try to match with and without base_url prefix
+        target_paths = []
+        if url.startswith(base_url):
+            target_paths.append(url[len(base_url) :])
+        target_paths.append(url)
+
+        matching_files = []
+        for file_info in files:
+            file_url = file_info.url
+            if (
+                file_url in target_paths
+                or (base_url + file_url) in target_paths
+                or file_url == url
+            ):
+                matching_files.append(file_info)
+
+        if not matching_files:
+            raise ValueError("Current page not found in snapshot.")
+
+        return await self._service.create_bookmark(
+            name, file_id=matching_files[0].id
+        )
+
+    def _bookmark_create_result(self, request_id, bookmark_id):
+        """Handle successful bookmark creation."""
+        if self._closed or request_id != self._bookmark_create_request:
+            return
+        self._bookmark_create_request = None
+        self.statusBar().showMessage(f"Bookmark created: {bookmark_id}")
+        self.search_bookmarks()  # Refresh the list
+
+    def _bookmark_create_error(self, request_id, failure):
+        """Handle bookmark creation errors."""
+        if self._closed or request_id != self._bookmark_create_request:
+            return
+        self._bookmark_create_request = None
+        self.statusBar().showMessage(error_text(failure))
+        logger.debug("Bookmark creation failed", exc_info=failure)
+
     def _activate_snapshot_tab(self, snapshot_id):
         """Switch to the tab containing this snapshot."""
         for index in range(self.tab_bar.count()):
@@ -834,6 +960,7 @@ class MainWindow(QMainWindow):
             "document": None,
             "raw": False,
             "raw_scroll": 0,
+            "pending_file_info": file_info,
         }
         request_id = self._start_task(
             self._service.load_archive(snapshot),
@@ -884,10 +1011,6 @@ class MainWindow(QMainWindow):
         self._activate_tab(index)
         self.snapshot_requested.emit(snapshot)
 
-        # If navigating from a file bookmark, navigate to that file now
-        if file_info is not None:
-            self._navigate_viewer_to_file(snapshot.id, file_info)
-
     def _document_result(self, request_id, document):
         key = self._document_requests.pop(request_id, None)
         if self._closed or key not in self._tabs:
@@ -905,6 +1028,11 @@ class MainWindow(QMainWindow):
             self._activate_tab(self.tab_bar.currentIndex())
         if state.pop("popout", False):
             self.open_in_window(state["snapshot"])
+        
+        # If there's a pending file navigation, execute it now
+        if "pending_file_info" in state:
+            file_info = state.pop("pending_file_info")
+            self._navigate_viewer_to_file(key, file_info)
 
     def _document_error(self, request_id, failure):
         key = self._document_requests.pop(request_id, None)
@@ -1092,6 +1220,8 @@ class MainWindow(QMainWindow):
         for task in tuple(self._tasks):
             task.cancel()
         self._document_requests.clear()
+        if self._bookmark_create_request is not None:
+            self._bookmark_create_request.cancel()
         if self._bookmark_nav_request is not None:
             self._bookmark_nav_request.cancel()
         close_service = getattr(self._service, "close", None)

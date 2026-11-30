@@ -392,6 +392,23 @@ class MockArchiveService:
             "This is a demo feature requiring a real backend."
         )
 
+    async def list_files(self, snapshot_id: str) -> list[FileInfo]:
+        """List all files in a snapshot.
+
+        Args:
+            snapshot_id: The ID of the snapshot
+
+        Returns:
+            List of FileInfo objects
+
+        Raises:
+            NotImplementedError: Mock service does not support file listing
+        """
+        raise NotImplementedError(
+            "Mock service does not support file listing. "
+            "This is a demo feature requiring a real backend."
+        )
+
 
 class ArchiveService:
     """Archive service that adapts the WebberAPI to the UI contract.
@@ -649,6 +666,20 @@ class ArchiveService:
         """
         return await self._network("_load_file", file_id)
 
+    async def list_files(self, snapshot_id: str) -> list[FileInfo]:
+        """List all files in a snapshot with their metadata.
+
+        Args:
+            snapshot_id: The ID of the snapshot
+
+        Returns:
+            List of FileInfo objects for all files in the snapshot
+
+        Raises:
+            APIError: On HTTP errors from the backend
+        """
+        return await self._network("_list_files", snapshot_id)
+
     async def _search_snapshots(self, api, query: str) -> list[Snapshot]:
         """Internal method: search snapshots using the provided API client."""
         # The UI promises literal, case-insensitive substrings. The backend
@@ -874,3 +905,23 @@ class ArchiveService:
             response.text,
             url=self.base_url + info.url,
         )
+
+    async def _list_files(self, api, snapshot_id: str) -> list[FileInfo]:
+        """Internal method: list all files in a snapshot."""
+        info = await api.get_snapshot_info(snapshot_id)
+        file_ids = info.files
+        
+        # Fetch file info for all files in parallel
+        file_infos = await asyncio.gather(
+            *(api.get_file_info(file_id) for file_id in file_ids)
+        )
+        
+        return [
+            FileInfo(
+                id=info.id,
+                snapshot_id=info.snapshot,
+                url=info.url,
+                filename=info.path.rstrip("/").rsplit("/", 1)[-1] or info.id,
+            )
+            for info in file_infos
+        ]

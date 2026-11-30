@@ -631,11 +631,28 @@ QToolTip { background: #f8f8f6; color: #292929; border: 1px solid #cececa; borde
                  </widget>
                 </item>
                 <item>
-                 <widget class="QLineEdit" name="bookmarkSearch">
-                  <property name="placeholderText">
-                   <string>Search by name...</string>
-                  </property>
-                 </widget>
+                 <layout class="QHBoxLayout" name="horizontalLayout_2">
+                  <item>
+                   <widget class="QLineEdit" name="bookmarkSearch">
+                    <property name="placeholderText">
+                     <string>Search by name...</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item>
+                   <widget class="QPushButton" name="newBookmarkButton">
+                    <property name="sizePolicy">
+                     <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
+                      <horstretch>0</horstretch>
+                      <verstretch>0</verstretch>
+                     </sizepolicy>
+                    </property>
+                    <property name="text">
+                     <string>+</string>
+                    </property>
+                   </widget>
+                  </item>
+                 </layout>
                 </item>
                 <item>
                  <widget class="QListWidget" name="bookmarkList">
