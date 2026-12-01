@@ -1,9 +1,10 @@
 """UI-facing contract; intentionally independent of Qt and backend storage."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Protocol, Sequence
+from typing import Protocol
 
 
 @dataclass(frozen=True)
