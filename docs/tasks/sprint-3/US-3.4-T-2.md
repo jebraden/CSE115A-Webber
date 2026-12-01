@@ -6,42 +6,56 @@ assignee: Samin Salman
 estimate_hours: 4
 ---
 
-# Play locally archived video in the archive viewer
+# Play archived videos offline using WebM
 
 ## Description
 
-Serves user story 3.4: users can view media from archived websites. This
-task verifies and, if necessary, enables playback of a locally saved video
-in the frontend's archive viewer. The video and HTML are already present in
-the archive. Downloading media belongs to task 3.4.1 and is out of scope;
-audio playback and streaming from remote sites are also out of scope.
+Serves user story 3.4 by enabling offline video playback in Webber's archive
+viewer. Use the complete video saved by Task 3.4.1 to create a WebM playback
+copy when the input is an H.264 MP4. Preserve the original archived file.
+
+## Why the scope changed
+
+The original spec called for verifying playback with a format supported by the
+installed Qt WebEngine build. In manual testing, the H.264 MP4 and MOV samples
+failed to play. WebEngine reported `DEMUXER_ERROR_NO_SUPPORTED_STREAMS`, and
+its `canPlayType()` check returned an empty string for H.264 High Profile in
+MP4. We expanded this task to make archived H.264 MP4s playable by generating
+a WebM copy. Task 3.4.1 specifically handles complete capture of MP4 and WebM,
+so those two formats define this task's required coverage.
 
 ## Specs
 
-- `frontend/src/archive_viewer.py` provides `ArchiveViewer.open_archive`,
-  which opens a local HTML file in the Qt WebEngine viewer.
-- A test archive contains an HTML `video` element with controls and a
-  relative path to a local video file in a format supported by the test
-  environment's Qt WebEngine. The test runs without a network connection.
-- After the archived HTML loads, the video can load its local source, begin
-  playing, advance its playback time, and pause through the viewer.
-- If the referenced video file is missing, the page remains usable and the
-  video reports a media error rather than playing successfully.
-- Automated frontend tests exercise the real `ArchiveViewer`, including
-  playback state and time, using a small local video fixture.
+- After Task 3.4.1 saves a complete H.264 MP4, use FFmpeg to generate a VP8 WebM
+  playback copy. If the source has audio, encode its audio track as Opus.
+- Resolve the archived page's video reference to the local WebM copy only after
+  conversion succeeds. A saved WebM is used directly.
+- Open the archived HTML through `ArchiveViewer.open_archive` and play the
+  local video using the HTML video controls.
+- If FFmpeg is unavailable or conversion fails, report that a playback copy
+  could not be created. Keep the original file and video reference, and discard
+  any incomplete output. The surrounding archived page remains usable.
+- Automated tests cover conversion from a small H.264 MP4 and exercise playback
+  with the real Qt WebEngine viewer using local fixtures.
 
 ## Requirements
 
-- Keep archive viewing local; the test must not fetch media from the network.
-- Preserve existing HTML viewing behavior and existing frontend tests.
-- Do not modify archived HTML or media files during playback.
-- Do not claim support for codecs that the installed Qt WebEngine cannot play.
+- Keep the original media file byte-for-byte. Complete any conversion and
+  reference updates before playback.
+- Playback and its tests run without network access. Document FFmpeg as a
+  prerequisite for conversion.
+- Preserve existing HTML viewing behavior and frontend tests.
+- MOV conversion, standalone audio playback, and remote streaming are outside
+  this task.
 
 ## Acceptance criteria
 
-1. Opening the test archive displays the page and loads its relative local
-   video source without a network connection.
-2. Starting the video advances its playback time from its initial position.
-3. Pausing the video stops playback and leaves it in the paused state.
-4. When the video file is missing, the video reports a media error and the
-   surrounding archived page remains usable.
+1. An archived H.264 MP4 produces a separate VP8 WebM, and the original MP4
+   remains byte-for-byte unchanged. The archived page plays the WebM while
+   offline.
+2. An archived WebM plays directly from its local relative path. In both
+   playback cases, Play advances the video time and Pause stops it.
+3. If FFmpeg is unavailable or conversion fails, Webber reports the failure,
+   keeps the original file and its reference, and leaves the page usable.
+4. A missing local video reports a media error, and the rest of the archived
+   page stays interactive.
