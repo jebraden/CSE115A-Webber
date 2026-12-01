@@ -9,6 +9,7 @@ from .async_support import run
 def gui_asyncio_loop(request):
     if request.module.__name__.rsplit(".", 1)[-1] not in {
         "test_main_window",
+        "test_fonts",
         "test_central_integration",
     }:
         yield
