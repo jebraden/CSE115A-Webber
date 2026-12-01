@@ -316,6 +316,7 @@ class WebberBackend(AsyncContextManager[WaitResult]):
             flags |= getattr(subprocess, "CREATE_NEW_PROCESS_GROUP")
 
         try:
+            self._stopped = False
             self._state = State.RUNNING
             self._proc = Popen(
                 self.build_arguments(),

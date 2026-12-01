@@ -43,7 +43,7 @@ class ArchiveServiceBase(ABC):
         url: str,
         *,
         crawl: Optional[dict[str, bool | int]] = None,
-        job_id: Optional[str] = None
+        job_id: Optional[str] = None,
     ) -> str:
         """Create a new archive snapshot of the given URL.
 

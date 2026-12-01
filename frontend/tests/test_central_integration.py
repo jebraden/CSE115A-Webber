@@ -35,6 +35,7 @@ def windows(monkeypatch, tmp_path):
 
     def make(service, *, create_snapshot=None, cancel_archive=None, **kwargs):
         if create_snapshot is not None:
+
             async def unavailable():
                 return False
 
@@ -300,6 +301,7 @@ def test_4_6_2_capture_that_finishes_before_cancel_still_shows_saved(windows):
     capture_started = asyncio.Event()
     cancel_started = asyncio.Event()
     release_cancel = asyncio.Event()
+
     async def create(url):
         capture_started.set()
         await cancel_started.wait()
@@ -310,7 +312,9 @@ def test_4_6_2_capture_that_finishes_before_cancel_still_shows_saved(windows):
         await release_cancel.wait()
         return False
 
-    window = make(MockArchiveService([]), create_snapshot=create, cancel_archive=cancel)
+    window = make(
+        MockArchiveService([]), create_snapshot=create, cancel_archive=cancel
+    )
     window.ui.savePageButton.setChecked(True)
     window.ui.urlInput.setText("https://example.org/")
     window.request_capture()
@@ -324,4 +328,6 @@ def test_4_6_2_capture_that_finishes_before_cancel_still_shows_saved(windows):
     finally:
         release_cancel.set()
     until(app, lambda: not window._tasks)
-    assert window.ui.captureStatus.text() == "Page saved. Snapshot: saved-first"
+    assert (
+        window.ui.captureStatus.text() == "Page saved. Snapshot: saved-first"
+    )

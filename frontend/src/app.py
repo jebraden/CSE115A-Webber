@@ -12,6 +12,7 @@ from . import __version__
 from .archive_service import (
     ArchiveService,
     MockArchiveService,
+    ArchiveServiceBase,
     UI_DEMO_SNAPSHOTS,
     DEMO_BOOKMARKS,
 )
@@ -44,6 +45,7 @@ def main(argv=None):
 
     async def start():
         nonlocal window, backend
+        service: ArchiveServiceBase
         if options.demo:
             service = MockArchiveService(
                 UI_DEMO_SNAPSHOTS,
@@ -64,6 +66,7 @@ def main(argv=None):
                         demo=options.demo,
                     )
                 case BackendUnavailable():
+                    app.quit()
                     raise RuntimeError("Backend unavailable")
         window.show()
 

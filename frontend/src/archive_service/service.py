@@ -116,7 +116,11 @@ class ArchiveService(ArchiveServiceBase):
         return await self._network("_search_snapshots", query)
 
     async def create_snapshot(
-        self, url: str, *, crawl: Optional[dict[str, bool | int]] = None, job_id: str = None
+        self,
+        url: str,
+        *,
+        crawl: Optional[dict[str, bool | int]] = None,
+        job_id: str = None,
     ) -> str:
         """Create a new archive snapshot of the given URL.
 
@@ -135,7 +139,10 @@ class ArchiveService(ArchiveServiceBase):
             APIError: On HTTP errors from the backend
         """
         return await self._network(
-            "_create_snapshot", url, crawl, job_id,
+            "_create_snapshot",
+            url,
+            crawl,
+            job_id,
             read_timeout=None if job_id is not None else 150,
         )
 
@@ -313,7 +320,9 @@ class ArchiveService(ArchiveServiceBase):
         """
         return await self._network("_list_files", snapshot_id)
 
-    def start_archive(self, url: str, *, crawl: Optional[dict[str, bool | int]] = None):
+    def start_archive(
+        self, url: str, *, crawl: Optional[dict[str, bool | int]] = None
+    ):
         """Start a new archive capture, returning an ArchiveCapture object.
 
         Args:
@@ -392,7 +401,9 @@ class ArchiveService(ArchiveServiceBase):
         """Internal method: create snapshot using the provided API client."""
         if job_id is None:
             return await api.create_snapshot(url, "GET", crawl=crawl)
-        return await api.create_snapshot(url, "GET", crawl=crawl, job_id=job_id)
+        return await api.create_snapshot(
+            url, "GET", crawl=crawl, job_id=job_id
+        )
 
     async def _search_bookmarks(self, api, query: str) -> list[Bookmark]:
         """Internal method: search bookmarks using the provided API client."""
@@ -609,7 +620,9 @@ class ArchiveService(ArchiveServiceBase):
                 await asyncio.sleep(0.1)
         return False
 
-    async def _export_archive(self, api, options: str, destination: str) -> str:
+    async def _export_archive(
+        self, api, options: str, destination: str
+    ) -> str:
         """Internal method: export archive using the provided API client."""
         res = await api.export_archive(options)
         filename = res.filename

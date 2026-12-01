@@ -902,7 +902,9 @@ class WebberAPI:
         except Exception as e:
             raise BadResponseError(body) from e
 
-    def _parse_filename(self, content_disposition: str) -> str | None:
+    def _parse_filename(
+        self, content_disposition: str
+    ) -> str | None:
         match = re.search(EXPORT_FILENAME_PATTERN, content_disposition)
 
         if not match:
@@ -914,9 +916,12 @@ class WebberAPI:
     ) -> ExportArchiveResponse:
         """Make a request to the /snapshots/archive endpoint
         Arguments:
-        -- export_options: either 'ALL' or a snapshot ID. Determines what snapshots will be in our returned export. 'ALL' also includes a DB backup.
+        -- export_options: either 'ALL' or a snapshot ID. Determines what
+           snapshots will be in our returned export. 'ALL' also includes a DB
+           backup.
 
-        Returns: ExportArchiveResponse consisting of the filename and bytes in the response
+        Returns: ExportArchiveResponse consisting of the filename and bytes in
+                 the response
         """
         resp = await self._request(
             "POST",

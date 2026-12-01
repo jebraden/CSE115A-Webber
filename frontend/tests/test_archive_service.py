@@ -386,7 +386,7 @@ async def test_export_archive(options, tmp_path):
             headers={
                 "Content-Disposition": f"attachment; filename={filename}"
             },
-            content=file_dat
+            content=file_dat,
         )
 
     service = ArchiveService(
@@ -398,10 +398,7 @@ async def test_export_archive(options, tmp_path):
         ),
     )
     try:
-        result = await service.export_archive(
-            options,
-            str(tmp_path)
-        )
+        result = await service.export_archive(options, str(tmp_path))
 
         expected_path = os.path.join(str(tmp_path), filename)
 
@@ -418,7 +415,9 @@ async def test_export_archive(options, tmp_path):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("first_status", [404, 500])
-async def test_4_6_2_cancel_retries_only_before_job_is_registered(first_status):
+async def test_4_6_2_cancel_retries_only_before_job_is_registered(
+    first_status,
+):
     import json
     from uuid import UUID
 
@@ -439,7 +438,9 @@ async def test_4_6_2_cancel_retries_only_before_job_is_registered(first_status):
     service = ArchiveService(
         "http://example.org",
         api_factory=lambda *args, **kwargs: WebberAPI(
-            *args, **kwargs, transport=httpx.MockTransport(respond),
+            *args,
+            **kwargs,
+            transport=httpx.MockTransport(respond),
         ),
     )
     try:

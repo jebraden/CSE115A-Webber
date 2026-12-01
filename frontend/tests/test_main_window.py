@@ -391,6 +391,7 @@ def test_tab_close_icon_is_centered_and_closes_correct_tab_after_move(window):
 # _find_and_create_file_bookmark tests
 # =============================================================================
 
+
 class FileInfo:
     """Simple data class representing file info for testing."""
 
@@ -428,7 +429,9 @@ class FileBookmarkService:
         return bookmark_id
 
 
-def test_find_and_create_file_bookmark_matches_base_url_prefix(app, monkeypatch, tmp_path):
+def test_find_and_create_file_bookmark_matches_base_url_prefix(
+    app, monkeypatch, tmp_path
+):
     """Test matching when URL starts with base_url."""
     monkeypatch.setattr(main_window, "ArchiveViewer", ViewerDouble)
     files = [
@@ -456,7 +459,9 @@ def test_find_and_create_file_bookmark_matches_base_url_prefix(app, monkeypatch,
         win.close()
 
 
-def test_find_and_create_file_bookmark_matches_relative_path(app, monkeypatch, tmp_path):
+def test_find_and_create_file_bookmark_matches_relative_path(
+    app, monkeypatch, tmp_path
+):
     """Test matching when URL is just the relative path."""
     monkeypatch.setattr(main_window, "ArchiveViewer", ViewerDouble)
     files = [
@@ -481,7 +486,9 @@ def test_find_and_create_file_bookmark_matches_relative_path(app, monkeypatch, t
         win.close()
 
 
-def test_find_and_create_file_bookmark_matches_exact_url(app, monkeypatch, tmp_path):
+def test_find_and_create_file_bookmark_matches_exact_url(
+    app, monkeypatch, tmp_path
+):
     """Test matching when file_url equals the full URL."""
     monkeypatch.setattr(main_window, "ArchiveViewer", ViewerDouble)
     files = [
@@ -505,7 +512,9 @@ def test_find_and_create_file_bookmark_matches_exact_url(app, monkeypatch, tmp_p
         win.close()
 
 
-def test_find_and_create_file_bookmark_raises_on_no_match(app, monkeypatch, tmp_path):
+def test_find_and_create_file_bookmark_raises_on_no_match(
+    app, monkeypatch, tmp_path
+):
     """Test that ValueError is raised when no file matches."""
     import pytest
 
@@ -519,7 +528,9 @@ def test_find_and_create_file_bookmark_raises_on_no_match(app, monkeypatch, tmp_
     )
     win = main_window.MainWindow(service, demo=True, settings=settings)
     try:
-        with pytest.raises(ValueError, match="Current page not found in snapshot"):
+        with pytest.raises(
+            ValueError, match="Current page not found in snapshot"
+        ):
             run(
                 app,
                 win._find_and_create_file_bookmark(
@@ -531,7 +542,9 @@ def test_find_and_create_file_bookmark_raises_on_no_match(app, monkeypatch, tmp_
         win.close()
 
 
-def test_find_and_create_file_bookmark_returns_first_match(app, monkeypatch, tmp_path):
+def test_find_and_create_file_bookmark_returns_first_match(
+    app, monkeypatch, tmp_path
+):
     """Test that only the first matching file is used."""
     monkeypatch.setattr(main_window, "ArchiveViewer", ViewerDouble)
     files = [
@@ -551,7 +564,9 @@ def test_find_and_create_file_bookmark_returns_first_match(app, monkeypatch, tmp
             ),
         )
         assert result == "bookmark-001"
-        assert service.created_bookmarks[0]["file_id"] == "file-2"  # First in list
+        assert (
+            service.created_bookmarks[0]["file_id"] == "file-2"
+        )  # First in list
     finally:
         win.close()
 
@@ -588,15 +603,13 @@ def test_export_button_open_file_explorer(window, monkeypatch):
 
     monkeypatch.setattr(
         main_window.QFileDialog,
-        'getExistingDirectory',
-        lambda *args: "/tmp/exports"
+        "getExistingDirectory",
+        lambda *args: "/tmp/exports",
     )
 
     window.ui.exportButton.click()
-    window._perform_export_task.assert_called_once_with(
-        "/tmp/exports",
-        "ALL"
-    )
+    window._perform_export_task.assert_called_once_with("/tmp/exports", "ALL")
+
 
 def test_export_button_clicked(window, monkeypatch):
     window._perform_export_task = Mock()
@@ -604,7 +617,7 @@ def test_export_button_clicked(window, monkeypatch):
     monkeypatch.setattr(
         main_window.QFileDialog,
         "getExistingDirectory",
-        lambda *args: "/tmp/exports"
+        lambda *args: "/tmp/exports",
     )
     window.export_button_control = Mock()
 
@@ -612,34 +625,29 @@ def test_export_button_clicked(window, monkeypatch):
 
     window.current_snapshot.assert_called_once()
     window._perform_export_task.assert_called_once_with(
-        "/tmp/exports",
-        "snap-1"
+        "/tmp/exports", "snap-1"
     )
+
 
 def test_open_file_browser_dialog_disable_button(window, monkeypatch):
     window._perform_export_task = Mock()
     monkeypatch.setattr(
         main_window.QFileDialog,
         "getExistingDirectory",
-        lambda *args: "/tmp/exports"
+        lambda *args: "/tmp/exports",
     )
     window.ui.exportButton.click()
     assert not window.ui.exportButton.isEnabled()
+
 
 def test_open_file_browser_no_options(window, monkeypatch):
     critical = Mock()
     get_directory = Mock()
     perform_export = Mock()
 
+    monkeypatch.setattr(main_window.QMessageBox, "critical", critical)
     monkeypatch.setattr(
-        main_window.QMessageBox,
-        "critical",
-        critical
-    )
-    monkeypatch.setattr(
-        main_window.QFileDialog,
-        "getExistingDirectory",
-        get_directory
+        main_window.QFileDialog, "getExistingDirectory", get_directory
     )
 
     window._perform_export_task = perform_export
@@ -649,27 +657,24 @@ def test_open_file_browser_no_options(window, monkeypatch):
     get_directory.assert_not_called()
     perform_export.assert_not_called()
 
+
 def test_perform_export_task(window, monkeypatch):
     task = Mock()
 
     window._service.export_archive = Mock(return_value=Mock())
 
     monkeypatch.setattr(
-        main_window.asyncio,
-        "create_task",
-        Mock(return_value=task)
+        main_window.asyncio, "create_task", Mock(return_value=task)
     )
 
     window._perform_export_task("/tmp/exports", "ALL")
 
     window._service.export_archive.assert_called_once_with(
-        "ALL",
-        "/tmp/exports"
+        "ALL", "/tmp/exports"
     )
 
-    task.add_done_callback.assert_called_once_with(
-        window._on_export_finish
-    )
+    task.add_done_callback.assert_called_once_with(window._on_export_finish)
+
 
 def test_export_fin_success(window, monkeypatch):
     task = Mock()
@@ -683,13 +688,14 @@ def test_export_fin_success(window, monkeypatch):
     monkeypatch.setattr(
         main_window.QMessageBox,
         "information",
-        lambda *args: messages.append(args)
+        lambda *args: messages.append(args),
     )
     window.ui.exportButton.setEnabled(False)
     window._on_export_finish(task)
 
     assert len(messages) == 1
     assert window.ui.exportButton.isEnabled()
+
 
 def test_export_fin_fail(window, monkeypatch):
     task = Mock()
@@ -700,7 +706,7 @@ def test_export_fin_fail(window, monkeypatch):
     monkeypatch.setattr(
         main_window.QMessageBox,
         "critical",
-        lambda *args: messages.append(args)
+        lambda *args: messages.append(args),
     )
     window.ui.exportButton.setEnabled(False)
     window._on_export_finish(task)
