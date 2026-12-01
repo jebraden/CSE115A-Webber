@@ -15,8 +15,11 @@ from .util.convpath import convert_object
 from copy import deepcopy
 from enum import Enum
 import urllib.parse
+import re
 
 from PySide6.QtCore import QDateTime
+
+EXPORT_FILENAME_PATTERN = r'filename="?([^";]+)'
 
 
 def _to_json(obj: Any) -> str:
@@ -244,6 +247,14 @@ class GetSnapshotResponse(StrictNamedTuple):
 
     # IDs of files in this snapshot
     files: list[str]
+
+# /snapshots/export
+class ExportArchiveResponse(StrictNamedTuple):
+    # What the recieved file should be named
+    filename: str
+
+    # The bytes that make up the file. Should be a zip.
+    file_dat: bytes
 
 
 # /files/{FILE_ID}
@@ -701,3 +712,45 @@ class WebberAPI:
             return obj
         except Exception as e:
             raise BadResponseError(resp.text) from e
+
+
+    def _parse_filename(self, content_disposition: str) -> str | None: # just saw you can do that
+        match = re.search(EXPORT_FILENAME_PATTERN, content_disposition)
+
+        if not match: 
+            return None
+        return match.group(1)
+
+    async def export_archive(self, export_options="ALL") -> ExportArchiveResponse:
+        """ Make a request to the /snapshots/archive endpoint
+        Arguments: 
+        -- export_options: either 'ALL' or a snapshot ID. Determines what snapshots will be in our returned export. 'ALL' also includes a DB backup.
+        
+        Returns: ExportArchiveResponse consisting of the filename and bytes in the response
+        """
+        resp = await self._request(
+            "POST",
+            "/snapshots/archive",
+            ContentType.JSON,
+            {"archive": export_options},
+        )
+
+        self._check_status_code(resp, 200)
+
+        name_header = resp.headers.get("Content-Disposition", "")
+        name = self._parse_filename(name_header)
+        file_dat = resp.content
+
+        if not isinstance(name, str) or not isinstance(file_dat, bytes):
+            raise BadResponseError("Did not recieve filename and/or file data in response!")
+
+
+
+        return ExportArchiveResponse(
+            filename=name,
+            file_dat=file_dat
+        )
+
+
+
+

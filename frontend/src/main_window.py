@@ -34,6 +34,8 @@ from PySide6.QtWidgets import (
     QGraphicsDropShadowEffect,
     QPushButton,
     QProgressBar,
+    QFileDialog,
+    QMessageBox,
 )
 
 from .archive_list.service import SnapshotService
@@ -261,6 +263,16 @@ class MainWindow(QMainWindow):
         u.openWindowButton.clicked.connect(
             lambda: self.open_in_window(self._snapshot)
         )
+        u.exportButton.clicked.connect(
+            lambda: self.open_file_browser_dialog("ALL")
+        )
+        self.exportButton = u.exportButton
+
+        u.exportSnapButton.clicked.connect(
+            lambda: self.open_file_browser_dialog(self.current_snapshot())
+        )
+        self.exportSnapButton = u.exportSnapButton
+
         self.popout = QToolButton(u.snapshotList.viewport())
         self.popout.setText("↗")
         self.popout.setToolTip("Open in new window")
@@ -921,3 +933,69 @@ class MainWindow(QMainWindow):
         for window in list(self._windows.values()):
             window.close()
         super().closeEvent(event)
+
+
+    def export_button_control(self, enabled: bool):
+        self.exportButton.setEnabled(enabled)
+        self.exportSnapButton.setEnabled(enabled)
+
+    def current_snapshot(self) -> str | None:
+        state = self._tabs.get(self._active_tab_id)
+
+        if state is None or not state["available"]:
+             return None
+
+        snapshot = state["snapshot"]
+
+        if not snapshot:
+            return None
+
+        return snapshot.id
+
+
+    def open_file_browser_dialog(self, option: str):
+        if not option:
+            QMessageBox.critical(
+                self,
+                "Unable to Export!",
+                "You cannot export a specific snapshot with no snapshot in view!"
+            )
+            return
+
+        directory = QFileDialog.getExistingDirectory(
+                self, 
+                "Select a Directory to export to", 
+                ""
+        )
+        if directory:
+            self.export_button_control(False)
+            self._perform_export_task(directory, option)
+            
+
+    def _perform_export_task(self, destination: str, option: str):
+        task = asyncio.create_task(
+            self._service.export_archive(option, destination)
+        )
+        task.add_done_callback(self._on_export_finish)
+
+    def _on_export_finish(self, task):
+        failure = False
+        name = None
+        try:
+            if task.cancelled():
+                return
+            if task.exception() is not None:
+                QMessageBox.critical(
+                    self, 
+                    "Export task failed!", 
+                    "An error occured exporting the archive."
+                )
+            else:
+                final_name = task.result()
+                QMessageBox.information(
+                    self, 
+                    "Export Complete", 
+                    f"Archive exported to {final_name}"
+                )
+        finally:
+            self.export_button_control(True)
