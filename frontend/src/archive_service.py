@@ -181,10 +181,12 @@ class MockArchiveService:
         self,
         snapshots: Optional[Sequence[Snapshot]] = None,
         bookmarks: Optional[Sequence[Bookmark]] = None,
+        base_url: str = "http://localhost:8080",
     ):
         self._snapshots = (
             tuple(snapshots) if snapshots is not None else DEMO_SNAPSHOTS
         )
+        self.base_url = base_url.removesuffix("/")
         self._bookmarks: dict[str, Bookmark] = {}
         # Populate with initial bookmarks (default to DEMO_BOOKMARKS if None)
         initial_bookmarks = (
