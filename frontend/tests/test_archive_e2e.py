@@ -150,12 +150,38 @@ def test_4_6_2_cancel_capture_then_save_and_reopen_offline(tmp_path, monkeypatch
                 await until(lambda: window._capture_request is None)
                 assert "http" in window.ui.captureStatus.text()
                 assert window.ui.urlInput.text() == "ucsc.edu"
+                window.ui.savePageButton.setChecked(True)
+                for recursive, path in ((False, "/slow.html"), (True, "/recursive.html")):
+                    pending_response.clear()
+                    release_response.clear()
+                    url = f"http://127.0.0.1:{origin.server_port}{path}"
+                    window.ui.urlInput.setText(url)
+                    window.ui.crawlEnabledCheck.setChecked(recursive)
+                    window.request_capture()
+                    await until(pending_response.is_set)
+                    if recursive:
+                        assert len(child_requests) == 2
+                        assert list((tmp_path / "archives").rglob("child-*.html"))
+                    window.ui.cancelCaptureButton.click()
+                    assert window.ui.captureStatus.text() == "Cancelling…"
+                    await until(lambda: window._capture_request is None, timeout=8)
+                    assert window.ui.captureStatus.text().startswith("Cancelled.")
+                    assert window.ui.urlInput.text() == url
+                    assert window.ui.crawlEnabledCheck.isChecked() == recursive
+                    assert window.ui.captureButton.isEnabled()
+                    assert window.ui.savePageButton.isChecked()
+                    with sqlite3.connect(tmp_path / "archives/archive.db") as db:
+                        assert db.execute("SELECT count(*) FROM snapshots").fetchone()[0] == 0
+                        assert db.execute("SELECT count(*) FROM files").fetchone()[0] == 0
+                    assert not any(path.is_dir() for path in (tmp_path / "archives").iterdir())
+                    release_response.set()
+
+                # A successful archive after both cancellations proves capture can continue after cleanup.
+                window.ui.crawlEnabledCheck.setChecked(False)
                 window.ui.urlInput.setText(origin_url)
                 before = len(ticks)
                 window.request_capture()
-                await until(
-                    lambda: window._capture_request is None, timeout=90
-                )
+                await until(lambda: window._capture_request is None, timeout=90)
                 assert "Page saved" in window.ui.captureStatus.text()
                 assert len(ticks) - before > 20
                 await until(lambda: window.ui.snapshotList.count() == 1)
@@ -229,6 +255,7 @@ def test_4_6_2_cancel_capture_then_save_and_reopen_offline(tmp_path, monkeypatch
                     await asyncio.sleep(0.3)
                     assert window.grab().save(screenshot)
             finally:
+                release_response.set()
                 heartbeat.stop()
                 window.close()
                 await asyncio.sleep(

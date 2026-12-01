@@ -1021,7 +1021,6 @@ class MainWindow(QMainWindow):
         task.add_done_callback(self._on_export_finish)
 
     def _on_export_finish(self, task):
-        failure = False
         name = None
         try:
             if task.cancelled():

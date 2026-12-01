@@ -256,6 +256,7 @@ class GetSnapshotResponse(StrictNamedTuple):
     # IDs of files in this snapshot
     files: list[str]
 
+
 # /snapshots/export
 class ExportArchiveResponse(StrictNamedTuple):
     # What the recieved file should be named
@@ -508,7 +509,9 @@ class WebberAPI:
     async def cancel_archive(self, job_id: str) -> bool:
         safe_id = urllib.parse.quote(job_id, safe="")
         resp = await self._request(
-            "POST", f"/snapshots/jobs/{safe_id}/cancel", ContentType.EMPTY,
+            "POST",
+            f"/snapshots/jobs/{safe_id}/cancel",
+            ContentType.EMPTY,
         )
         if resp.status_code == 404:
             return False
@@ -751,6 +754,7 @@ class WebberAPI:
             return obj
         except Exception as e:
             raise BadResponseError(resp.text) from e
+
     async def create_bookmark(
         self,
         name: str,
@@ -898,19 +902,26 @@ class WebberAPI:
         except Exception as e:
             raise BadResponseError(body) from e
 
-    def _parse_filename(self, content_disposition: str) -> str | None: # just saw you can do that
+    def _parse_filename(
+        self, content_disposition: str
+    ) -> str | None:  # just saw you can do that
         match = re.search(EXPORT_FILENAME_PATTERN, content_disposition)
 
-        if not match: 
+        if not match:
             return None
         return match.group(1)
 
-    async def export_archive(self, export_options="ALL") -> ExportArchiveResponse:
-        """ Make a request to the /snapshots/archive endpoint
-        Arguments: 
-        -- export_options: either 'ALL' or a snapshot ID. Determines what snapshots will be in our returned export. 'ALL' also includes a DB backup.
-        
-        Returns: ExportArchiveResponse consisting of the filename and bytes in the response
+    async def export_archive(
+        self, export_options="ALL"
+    ) -> ExportArchiveResponse:
+        """Make a request to the /snapshots/archive endpoint
+        Arguments:
+        -- export_options: either 'ALL' or a snapshot ID. Determines what
+           snapshots will be in our returned export. 'ALL' also includes a DB
+           backup.
+
+        Returns: ExportArchiveResponse consisting of the filename and bytes in
+                 the response
         """
         resp = await self._request(
             "POST",
@@ -926,11 +937,8 @@ class WebberAPI:
         file_dat = resp.content
 
         if not isinstance(name, str) or not isinstance(file_dat, bytes):
-            raise BadResponseError("Did not recieve filename and/or file data in response!")
+            raise BadResponseError(
+                "Did not recieve filename and/or file data in response!"
+            )
 
-
-
-        return ExportArchiveResponse(
-            filename=name,
-            file_dat=file_dat
-        )
+        return ExportArchiveResponse(filename=name, file_dat=file_dat)
