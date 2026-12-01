@@ -135,3 +135,45 @@ def test_failed_capture_can_be_retried_without_saving_partial_data(
     found = client.request("QUERY", "/search/snapshots", json={})
     assert found.status_code == 200
     assert set(found.json()) == {"existing", "success"}
+
+
+def test_4_6_2_malformed_job_ids_are_rejected(live_backend):
+    response = live_backend.post(
+        "/snapshots/create",
+        json={"url": "https://example.org/", "job_id": "invalid"},
+    )
+    assert response.status_code == 400
+    assert live_backend.post("/snapshots/jobs/invalid/cancel").status_code == 400
+
+
+def test_4_6_2_cleanup_failure_still_reports_capture_cancelled(live_backend, monkeypatch):
+    import asyncio
+    from uuid import uuid4
+
+    started = Event()
+    job_id = str(uuid4())
+
+    async def capture(scraper, url):
+        scraper.db.execute(
+            "INSERT INTO snapshots VALUES ('partial', ?, 100, 101)", (url,)
+        )
+        started.set()
+        await asyncio.sleep(10)
+
+    monkeypatch.setattr("src.request_manager.PageScraper.archive_page", capture)
+    monkeypatch.setattr("src.request_manager.PageScraper.discard_files", lambda _: False)
+    with ThreadPoolExecutor(max_workers=1) as workers:
+        pending = workers.submit(
+            live_backend.post, "/snapshots/create",
+            json={"url": "https://example.org/", "job_id": job_id},
+        )
+        assert started.wait(timeout=2)
+        cancelled = live_backend.post(f"/snapshots/jobs/{job_id}/cancel")
+        assert cancelled.status_code == 202
+        response = pending.result(timeout=2)
+    assert response.status_code == 409
+    assert response.json()["message"] == (
+        "Cancelled. Some partial files could not be removed."
+    )
+    found = live_backend.request("QUERY", "/search/snapshots", json={})
+    assert found.json() == ["existing"]

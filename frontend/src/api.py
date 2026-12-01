@@ -15,8 +15,11 @@ from .util.convpath import convert_object
 from copy import deepcopy
 from enum import Enum
 import urllib.parse
+import re
 
 from PySide6.QtCore import QDateTime
+
+EXPORT_FILENAME_PATTERN = r'filename="?([^";]+)'
 
 
 def _to_json(obj: Any) -> str:
@@ -223,6 +226,14 @@ class BadRequestError(APIError, code=400):
         return self.message
 
 
+class ArchiveCancelledError(APIError, code=409):
+    def __init__(self, json_body: Any):
+        self.message = json_body["message"]
+
+    def __str__(self) -> str:
+        return self.message
+
+
 ###########################
 # Endpoint specific types #
 ###########################
@@ -244,6 +255,14 @@ class GetSnapshotResponse(StrictNamedTuple):
 
     # IDs of files in this snapshot
     files: list[str]
+
+# /snapshots/export
+class ExportArchiveResponse(StrictNamedTuple):
+    # What the recieved file should be named
+    filename: str
+
+    # The bytes that make up the file. Should be a zip.
+    file_dat: bytes
 
 
 # /files/{FILE_ID}
@@ -450,6 +469,7 @@ class WebberAPI:
         *,
         headers: dict[str, list[str]] = {},
         crawl: dict[str, bool | int] | None = None,
+        job_id: str | None = None,
     ) -> str:
         """Make a request to the `/snapshots/create` endpoint.
 
@@ -458,6 +478,7 @@ class WebberAPI:
         method -- HTTP request method
         headers -- HTTP request headers
         crawl -- optional backend crawl configuration; omitted by default
+        job_id -- optional UUID for cancelling this request
 
         Returns: the ID of the new snapshot
         """
@@ -467,6 +488,8 @@ class WebberAPI:
         }
         if crawl is not None:
             payload["crawl"] = crawl
+        if job_id is not None:
+            payload["job_id"] = job_id
         resp = await self._request(
             "POST",
             "/snapshots/create",
@@ -481,6 +504,16 @@ class WebberAPI:
             return id
         except Exception as e:
             raise BadResponseError(resp.text) from e
+
+    async def cancel_archive(self, job_id: str) -> bool:
+        safe_id = urllib.parse.quote(job_id, safe="")
+        resp = await self._request(
+            "POST", f"/snapshots/jobs/{safe_id}/cancel", ContentType.EMPTY,
+        )
+        if resp.status_code == 404:
+            return False
+        self._check_status_code(resp, 202)
+        return True
 
     async def delete_snapshot(self, id: str):
         """Delete the snapshot named by ID.
@@ -718,7 +751,6 @@ class WebberAPI:
             return obj
         except Exception as e:
             raise BadResponseError(resp.text) from e
-
     async def create_bookmark(
         self,
         name: str,
@@ -865,3 +897,40 @@ class WebberAPI:
             return BookmarkInfoResponse(**body)
         except Exception as e:
             raise BadResponseError(body) from e
+
+    def _parse_filename(self, content_disposition: str) -> str | None: # just saw you can do that
+        match = re.search(EXPORT_FILENAME_PATTERN, content_disposition)
+
+        if not match: 
+            return None
+        return match.group(1)
+
+    async def export_archive(self, export_options="ALL") -> ExportArchiveResponse:
+        """ Make a request to the /snapshots/archive endpoint
+        Arguments: 
+        -- export_options: either 'ALL' or a snapshot ID. Determines what snapshots will be in our returned export. 'ALL' also includes a DB backup.
+        
+        Returns: ExportArchiveResponse consisting of the filename and bytes in the response
+        """
+        resp = await self._request(
+            "POST",
+            "/snapshots/archive",
+            ContentType.JSON,
+            {"archive": export_options},
+        )
+
+        self._check_status_code(resp, 200)
+
+        name_header = resp.headers.get("Content-Disposition", "")
+        name = self._parse_filename(name_header)
+        file_dat = resp.content
+
+        if not isinstance(name, str) or not isinstance(file_dat, bytes):
+            raise BadResponseError("Did not recieve filename and/or file data in response!")
+
+
+
+        return ExportArchiveResponse(
+            filename=name,
+            file_dat=file_dat
+        )

@@ -5,6 +5,7 @@ import re
 
 import httpx
 import pytest
+import os
 
 from frontend.src.api import APIError, Timespec, InternalServerError, WebberAPI
 from frontend.src.archive_service import ArchiveService
@@ -96,5 +97,89 @@ async def test_4_6_1_crawl_options_reach_shared_api_request(crawl):
         if crawl is not None:
             expected["crawl"] = crawl
         assert requests == [expected]
+    finally:
+        service.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("options", ["ALL", "snap-1"])
+async def test_export_archive(options, tmp_path):
+    requests = []
+    filename = "archive.zip"
+    file_dat = b"data"
+
+    def respond(request):
+        requests.append(request)
+        return httpx.Response(
+            200,
+            headers={
+                "Content-Disposition": f"attachment; filename={filename}"
+            },
+            content=file_dat
+        )
+
+    service = ArchiveService(
+        "http://example.org",
+        api_factory=lambda *args, **kwargs: WebberAPI(
+            *args, 
+            **kwargs, 
+            transport=httpx.MockTransport(respond),
+        ),
+    )
+    try:
+        result = await service.export_archive(
+            options,
+            str(tmp_path)
+        )
+        
+        expected_path = os.path.join(str(tmp_path), filename)
+
+        assert result == expected_path
+        assert os.path.isfile(expected_path)
+        
+        with open(expected_path, "rb") as exported:
+            assert exported.read() == file_dat
+
+        assert len(requests) == 1
+    finally:
+        service.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first_status", [404, 500])
+async def test_4_6_2_cancel_retries_only_before_job_is_registered(first_status):
+    import json
+    from uuid import UUID
+
+    requests = []
+
+    def respond(request):
+        if request.url.path == "/snapshots/create":
+            requests.append(json.loads(request.content)["job_id"])
+            return httpx.Response(201, json={"id": "saved"})
+        assert request.method == "POST"
+        job_id = requests[0]
+        assert str(UUID(job_id)) == job_id
+        assert request.url.path == f"/snapshots/jobs/{job_id}/cancel"
+        requests.append(request.url.path)
+        status = first_status if len(requests) == 2 else 202
+        return httpx.Response(status, json={"message": "Not ready"})
+
+    service = ArchiveService(
+        "http://example.org",
+        api_factory=lambda *args, **kwargs: WebberAPI(
+            *args, **kwargs, transport=httpx.MockTransport(respond),
+        ),
+    )
+    try:
+        capture = service.start_archive("https://example.org/")
+        assert await capture.result() == "saved"
+        if first_status == 404:
+            assert await capture.cancel() is True
+            assert len(requests) == 3
+        else:
+            with pytest.raises(InternalServerError):
+                await capture.cancel()
+            assert len(requests) == 2
     finally:
         service.close()

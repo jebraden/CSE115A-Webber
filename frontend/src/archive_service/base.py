@@ -37,14 +37,20 @@ class ArchiveServiceBase(ABC):
         """
         ...
 
+    @abstractmethod
     async def create_snapshot(
-        self, url: str, *, crawl: Optional[dict[str, bool | int]] = None
+        self,
+        url: str,
+        *,
+        crawl: Optional[dict[str, bool | int]] = None,
+        job_id: Optional[str] = None
     ) -> str:
         """Create a new archive snapshot of the given URL.
 
         Args:
             url: The URL to archive
             crawl: Optional crawl configuration dict
+            job_id: Optional job ID for cancellation support
 
         Returns:
             The ID of the newly created snapshot
@@ -52,6 +58,53 @@ class ArchiveServiceBase(ABC):
         Raises:
             NotImplementedError: If the service doesn't support creating snapshots
         """
-        raise NotImplementedError(
-            "This archive service does not support creating snapshots."
-        )
+        ...
+
+    @abstractmethod
+    def start_archive(
+        self, url: str, *, crawl: Optional[dict[str, bool | int]] = None
+    ):
+        """Start a new archive capture, returning an ArchiveCapture object.
+
+        Args:
+            url: The URL to archive
+            crawl: Optional crawl configuration
+
+        Returns:
+            ArchiveCapture object that can be cancelled
+
+        Raises:
+            NotImplementedError: If the service doesn't support starting archives
+        """
+        ...
+
+    @abstractmethod
+    async def cancel_archive(self, job_id: str) -> bool:
+        """Cancel an active archive job.
+
+        Args:
+            job_id: The job ID to cancel
+
+        Returns:
+            True if cancellation was successful, False if job not found
+
+        Raises:
+            NotImplementedError: If the service doesn't support cancelling archives
+        """
+        ...
+
+    @abstractmethod
+    async def export_archive(self, options: str, destination: str) -> str:
+        """Export archive(s) to the specified destination.
+
+        Args:
+            options: 'ALL' for all snapshots, or a specific snapshot ID
+            destination: Directory to export to
+
+        Returns:
+            Path to the exported file
+
+        Raises:
+            NotImplementedError: If the service doesn't support exporting archives
+        """
+        ...

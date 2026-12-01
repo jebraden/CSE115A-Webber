@@ -5,11 +5,13 @@ into Snapshot and ArchiveDocument objects.
 """
 
 import asyncio
+import os
 import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Optional
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 import httpx
 
@@ -17,6 +19,24 @@ from ..api import APIError, WebberAPI
 from ..integration_errors import InvalidArchiveResponse
 from .base import ArchiveServiceBase
 from .models import Snapshot, ArchiveDocument
+
+
+class ArchiveCapture:
+    """One save request and its matching cancellation request."""
+
+    def __init__(self, service, url, crawl, job_id):
+        self._service = service
+        self._url = url
+        self._crawl = crawl
+        self._job_id = job_id
+
+    async def result(self):
+        return await self._service.create_snapshot(
+            self._url, crawl=self._crawl, job_id=self._job_id
+        )
+
+    async def cancel(self):
+        return await self._service.cancel_archive(self._job_id)
 
 
 class ArchiveService(ArchiveServiceBase):
@@ -55,7 +75,7 @@ class ArchiveService(ArchiveServiceBase):
         if self.wait_ready is not None:
             await self.wait_ready()
 
-    async def _network(self, method, *args):
+    async def _network(self, method, *args, read_timeout=150):
         await self._ready()
 
         # QtAsyncio implements task/executor APIs, not socket transports.
@@ -65,7 +85,7 @@ class ArchiveService(ArchiveServiceBase):
             async def run():
                 api = self.api_factory(
                     self.base_url,
-                    timeout=httpx.Timeout(150, connect=5),
+                    timeout=httpx.Timeout(150, connect=5, read=read_timeout),
                     trust_env=False,
                 )
                 try:
@@ -96,7 +116,7 @@ class ArchiveService(ArchiveServiceBase):
         return await self._network("_search_snapshots", query)
 
     async def create_snapshot(
-        self, url: str, *, crawl: Optional[dict[str, bool | int]] = None
+        self, url: str, *, crawl: Optional[dict[str, bool | int]] = None, job_id: str = None
     ) -> str:
         """Create a new archive snapshot of the given URL.
 
@@ -106,6 +126,7 @@ class ArchiveService(ArchiveServiceBase):
                    - enable: bool (default False)
                    - depth: int (max crawl depth)
                    - top_level_only: bool (only crawl same domain)
+            job_id: Optional job ID for cancellation support
 
         Returns:
             The ID of the newly created snapshot
@@ -113,7 +134,10 @@ class ArchiveService(ArchiveServiceBase):
         Raises:
             APIError: On HTTP errors from the backend
         """
-        return await self._network("_create_snapshot", url, crawl)
+        return await self._network(
+            "_create_snapshot", url, crawl, job_id,
+            read_timeout=None if job_id is not None else 150,
+        )
 
     async def load_archive(self, snapshot: Snapshot) -> ArchiveDocument:
         """Load the archived HTML content for a snapshot.
@@ -229,3 +253,70 @@ class ArchiveService(ArchiveServiceBase):
             response.text,
             url=self.base_url + page.url,
         )
+
+    def start_archive(self, url, *, crawl=None):
+        """Start a new archive capture, returning an ArchiveCapture object.
+
+        Args:
+            url: The URL to archive
+            crawl: Optional crawl configuration
+
+        Returns:
+            ArchiveCapture object that can be cancelled
+        """
+        return ArchiveCapture(self, url, crawl, str(uuid4()))
+
+    async def cancel_archive(self, job_id: str) -> bool:
+        """Cancel an active archive job.
+
+        Args:
+            job_id: The job ID to cancel
+
+        Returns:
+            True if cancellation was successful, False if job not found
+        """
+        return await self._network("_cancel_archive", job_id)
+
+    async def export_archive(self, options: str, destination: str) -> str:
+        """Export archive(s) to the specified destination.
+
+        Args:
+            options: 'ALL' for all snapshots, or a specific snapshot ID
+            destination: Directory to export to
+
+        Returns:
+            Path to the exported file
+        """
+        return await self._network("_export_archive", options, destination)
+
+    async def _create_snapshot(
+        self, api, url: str, crawl: Optional[dict] = None, job_id: str = None,
+        read_timeout: int = 150,
+    ) -> str:
+        """Internal method: create snapshot using the provided API client."""
+        if job_id is None:
+            return await api.create_snapshot(url, "GET", crawl=crawl)
+        return await api.create_snapshot(url, "GET", crawl=crawl, job_id=job_id)
+
+    async def _cancel_archive(self, api, job_id: str) -> bool:
+        """Internal method: cancel archive job.
+
+        Retry only 404 (a job ID that is not active yet). A quick Cancel
+        can reach the backend before the save has registered the job.
+        """
+        async with asyncio.timeout(5):
+            for _ in range(10):
+                if await api.cancel_archive(job_id):
+                    return True
+                await asyncio.sleep(0.1)
+        return False
+
+    async def _export_archive(self, api, options: str, destination: str) -> str:
+        """Internal method: export archive using the provided API client."""
+        res = await api.export_archive(options)
+        filename = res.filename
+        destination = os.path.join(destination, filename)
+
+        with open(destination, "wb") as exported_archive:
+            exported_archive.write(res.file_dat)
+        return destination

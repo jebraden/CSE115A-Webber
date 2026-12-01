@@ -33,6 +33,8 @@ from PySide6.QtWidgets import (
     QGraphicsDropShadowEffect,
     QPushButton,
     QProgressBar,
+    QFileDialog,
+    QMessageBox,
 )
 
 from .archive_viewer import ArchiveViewer
@@ -40,6 +42,7 @@ from .archive_service import ArchiveService, ArchiveDocument
 from .themes import stylesheet_for
 from .viewing import DEFAULTS, normalize_preferences
 from .integration_errors import error_text, snapshot_id
+from .api import ArchiveCancelledError
 
 logger = logging.getLogger(__name__)
 
@@ -123,6 +126,7 @@ class MainWindow(QMainWindow):
             settings if settings is not None else QSettings("Webber", "Webber")
         )
         self._service = service
+        self._capture = self._cancel_request = None
         self._closed = False
         self._search_request = self._capture_request = None
         self._bookmark_search_request = None
@@ -225,9 +229,7 @@ class MainWindow(QMainWindow):
             lambda: u.mainStack.setCurrentWidget(u.statisticsPage)
         )
         u.savePageButton.toggled.connect(self._focus_capture)
-        u.cancelCaptureButton.clicked.connect(
-            lambda: u.savePageButton.setChecked(False)
-        )
+        u.cancelCaptureButton.clicked.connect(self.cancel_capture)
         u.captureButton.clicked.connect(self.request_capture)
         u.urlInput.returnPressed.connect(self.request_capture)
         u.searchInput.textChanged.connect(self._schedule_search)
@@ -260,6 +262,16 @@ class MainWindow(QMainWindow):
         u.openWindowButton.clicked.connect(
             lambda: self.open_in_window(self._snapshot)
         )
+        u.exportButton.clicked.connect(
+            lambda: self.open_file_browser_dialog("ALL")
+        )
+        self.exportButton = u.exportButton
+
+        u.exportSnapButton.clicked.connect(
+            lambda: self.open_file_browser_dialog(self.current_snapshot())
+        )
+        self.exportSnapButton = u.exportSnapButton
+
         self.popout = QToolButton(u.snapshotList.viewport())
         self.popout.setText("↗")
         self.popout.setToolTip("Open in new window")
@@ -478,6 +490,13 @@ class MainWindow(QMainWindow):
         url = self.ui.urlInput.text().strip()
         if not url:
             return
+        start_archive = getattr(self._service, "start_archive", None)
+        if start_archive is None:
+            # Keep the Designer/demo seam explicit; demo saves never pretend
+            # to persist a webpage.
+            self.capture_requested.emit(url)
+            self.ui.captureStatus.setText("Saving is unavailable.")
+            return
         options = {}
         if self.ui.crawlEnabledCheck.isChecked():
             self.ui.crawlDepthInput.interpretText()
@@ -486,7 +505,18 @@ class MainWindow(QMainWindow):
                 "depth": self.ui.crawlDepthInput.value(),
                 "top_level_only": self.ui.crawlSameDomainCheck.isChecked(),
             }
+        try:
+            self._capture = capture = start_archive(url, **options)
+        except NotImplementedError:
+            # Service doesn't actually support captures (demo mode)
+            self.capture_requested.emit(url)
+            self.ui.captureStatus.setText("Saving is unavailable.")
+            return
         self.capture_requested.emit(url)
+
+        async def operation():
+            return snapshot_id(await capture.result())
+
         self.ui.urlInput.setEnabled(False)
         self.ui.captureOptionsPanel.setEnabled(False)
         self.ui.captureButton.setEnabled(False)
@@ -499,16 +529,46 @@ class MainWindow(QMainWindow):
         )
 
     async def _capture_operation(self, url, options):
-        result = await self._service.create_snapshot(url, **options)
+        result = await self._capture.result()
         return snapshot_id(result)
+
+    def cancel_capture(self):
+        if self._capture is None:
+            self.ui.savePageButton.setChecked(False)
+            return
+        if self._cancel_request is not None:
+            return
+        self.ui.cancelCaptureButton.setEnabled(False)
+        self.ui.captureStatus.setText("Cancelling…")
+        self._cancel_request = self._start_task(
+            self._capture.cancel(),
+            self._cancel_result,
+            self._cancel_error,
+        )
+
+    def _cancel_result(self, request, accepted):
+        if request == self._cancel_request and not accepted:
+            self._cancel_error(request, None)
+
+    def _cancel_error(self, request, failure):
+        if request != self._cancel_request:
+            return
+        self._cancel_request = None
+        self.ui.cancelCaptureButton.setEnabled(True)
+        self.ui.captureStatus.setText("Could not confirm cancellation. Save still pending.")
+
+    def _finish_capture(self):
+        self._capture_request = None
+        self._capture = self._cancel_request = None
+        self.capture_progress.hide()
+        self.ui.urlInput.setEnabled(True)
+        self.ui.captureOptionsPanel.setEnabled(True)
+        self.ui.cancelCaptureButton.setEnabled(True)
 
     def _capture_result(self, request_id, value):
         if self._closed or request_id != self._capture_request:
             return
-        self._capture_request = None
-        self.capture_progress.hide()
-        self.ui.urlInput.setEnabled(True)
-        self.ui.captureOptionsPanel.setEnabled(True)
+        self._finish_capture()
         self.ui.captureButton.setText("Saved")
         self.ui.captureButton.setEnabled(False)
         self.ui.captureStatus.setText("Page saved. Snapshot: " + value)
@@ -517,19 +577,16 @@ class MainWindow(QMainWindow):
     def _capture_error(self, request_id, failure):
         if self._closed or request_id != self._capture_request:
             return
-        self._capture_request = None
-        self.capture_progress.hide()
-        self.ui.urlInput.setEnabled(True)
-        self.ui.captureOptionsPanel.setEnabled(True)
+        self._finish_capture()
         self.ui.captureButton.setEnabled(True)
-        if isinstance(failure, NotImplementedError):
+        if isinstance(failure, ArchiveCancelledError):
             self.ui.captureButton.setText("Save page")
-            self.ui.captureStatus.setText("Saving is unavailable.")
+            self.ui.captureStatus.setText(error_text(failure) + " URL and options kept.")
         else:
             self.ui.captureButton.setText("Retry")
             self.ui.captureStatus.setText(error_text(failure) + " URL kept.")
+            logger.debug("Archive request failed", exc_info=failure)
         self.ui.urlInput.setFocus()
-        logger.debug("Archive request failed", exc_info=failure)
 
     def _invalidate_search(self):
         if self._search_request is not None:
@@ -919,3 +976,69 @@ class MainWindow(QMainWindow):
         for window in list(self._windows.values()):
             window.close()
         super().closeEvent(event)
+
+
+    def export_button_control(self, enabled: bool):
+        self.exportButton.setEnabled(enabled)
+        self.exportSnapButton.setEnabled(enabled)
+
+    def current_snapshot(self) -> str | None:
+        state = self._tabs.get(self._active_tab_id)
+
+        if state is None or not state["available"]:
+             return None
+
+        snapshot = state["snapshot"]
+
+        if not snapshot:
+            return None
+
+        return snapshot.id
+
+
+    def open_file_browser_dialog(self, option: str):
+        if not option:
+            QMessageBox.critical(
+                self,
+                "Unable to Export!",
+                "You cannot export a specific snapshot with no snapshot in view!"
+            )
+            return
+
+        directory = QFileDialog.getExistingDirectory(
+                self, 
+                "Select a Directory to export to", 
+                ""
+        )
+        if directory:
+            self.export_button_control(False)
+            self._perform_export_task(directory, option)
+            
+
+    def _perform_export_task(self, destination: str, option: str):
+        task = asyncio.create_task(
+            self._service.export_archive(option, destination)
+        )
+        task.add_done_callback(self._on_export_finish)
+
+    def _on_export_finish(self, task):
+        failure = False
+        name = None
+        try:
+            if task.cancelled():
+                return
+            if task.exception() is not None:
+                QMessageBox.critical(
+                    self, 
+                    "Export task failed!", 
+                    "An error occured exporting the archive."
+                )
+            else:
+                final_name = task.result()
+                QMessageBox.information(
+                    self, 
+                    "Export Complete", 
+                    f"Archive exported to {final_name}"
+                )
+        finally:
+            self.export_button_control(True)
