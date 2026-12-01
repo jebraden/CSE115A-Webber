@@ -1,25 +1,76 @@
+"""Compose the central UI, shared API and owned backend on QtAsyncio."""
+
+import argparse
 import sys
-from . import __version__
-from .archive_list.service import MockSnapshotService, UI_DEMO_SNAPSHOTS
-from .main_window import MainWindow
+import asyncio
+import socket
+
 from PySide6.QtWidgets import QApplication
 import PySide6.QtAsyncio as QtAsyncio
-from PySide6.QtCore import qInfo
+
+from . import __version__
+from .archive_service import (
+    ArchiveService,
+    MockArchiveService,
+    ArchiveServiceBase,
+    UI_DEMO_SNAPSHOTS,
+)
+from .api import WebberAPI
+from .backend import WebberBackend, Ready, BackendUnavailable
+from .main_window import MainWindow
 
 
-def main():
-    """Main frontend entrypoint."""
+def main(argv=None):
+    args = list(sys.argv[1:] if argv is None else argv)
+    if args[:1] == ["--"]:
+        args.pop(0)
+    parser = argparse.ArgumentParser(
+        description="Webber local webpage archive"
+    )
+    parser.add_argument(
+        "--demo", action="store_true", help="show bundled sample archives"
+    )
+    parser.add_argument("--backend-url", help="connect to an existing backend")
+    options = parser.parse_args(args)
+    if options.demo and options.backend_url:
+        parser.error("--demo and --backend-url cannot be combined")
 
-    app = QApplication(sys.argv)
-
+    app = QApplication([sys.argv[0]])
     app.setApplicationName("Webber")
     app.setApplicationVersion(__version__)
 
-    qInfo(f"Webber {__version__} frontend starting")
+    window = None
+    backend = None
 
-    window = MainWindow(MockSnapshotService(UI_DEMO_SNAPSHOTS), demo=True)
+    async def start():
+        nonlocal window, backend
+        service: ArchiveServiceBase
+        if options.demo:
+            service = MockArchiveService(UI_DEMO_SNAPSHOTS)
+            window = MainWindow(service, demo=True)
+        elif options.backend_url:
+            base_url = options.backend_url
+            service = ArchiveService(base_url)
+            window = MainWindow(service)
+        else:
+            backend = WebberBackend(auto_restart=False)
+            match await backend.astart():
+                case Ready(_):
+                    service = ArchiveService(backend.base_url)
+                    window = MainWindow(
+                        service,
+                        demo=options.demo,
+                    )
+                case BackendUnavailable():
+                    app.quit()
+                    raise RuntimeError("Backend unavailable")
+        window.show()
 
-    window.show()
-
-    QtAsyncio.run(handle_sigint=True)
-
+    try:
+        QtAsyncio.run(start(), handle_sigint=True)
+    finally:
+        if window is not None:
+            window.close()
+        if backend is not None:
+            asyncio.run(backend.aclose())
+    return 0

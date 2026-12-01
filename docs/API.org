@@ -54,6 +54,8 @@
       {
           // (string) URL to archive (fully qualified)
           "url": "https://www.example.com/path/to/file?param1=val&param2=val",
+          // (string, optional) Client-generated UUID (RFC 9562 hex-and-dash format)
+          "job_id": "58c2e179-6e3f-42c4-9dc3-0f2205277149",
           // (object) Some extra options
           // TODO To start, the UI can probably just have a basic list form
           // for testing, but in the future we might want a cleaner UI for
@@ -67,7 +69,7 @@
                   "Authorization": ["Basic ..."], // example, for basic auth
                   "Set-Cookie": ["...", "..."]
               }
-          }
+          },
           // (object, optional) Options for hyperlink scraping
           // NOTE if not present, hyperlinks will not be scraped
           "crawl": {
@@ -77,13 +79,13 @@
               // ie. if url is www.example.com only urls containing "example" in
               // the host are allowed.
               // NOTE that outside domains may be allowed through whitelist_domains option
-              "top_level_only": true
+              "top_level_only": true,
               // (integer, optional) maximum depth
               // default: 1
               // NOTE maximum depth must be a positive integer.
               // Infinite depth is asking for trouble to happen as we may continue infinitely
               "depth": 1,
-              // (array of strings, optional) whitelisted domains to bypass top_level_only 
+              // (array of strings, optional) whitelisted domains to bypass top_level_only
               // default: empty set
               // NOTE does nothing if top_level_only is false
               "whitelist_domains": ["example", "cookiebot"],
@@ -92,20 +94,6 @@
               // NOTE does nothing if top_level_only is true
               "blacklist_domains": ["cookiebot", "facebook"]
           }
-          // Example of something that might be added in a future sprint
-          // TODO (object) Crawing options
-          // "crawl": {
-          //     // (boolean) do crawing
-          //     "enable": true,
-          //     // NOTE that one of the following (`depth` or `limit_hosts`) is
-          //     // required.
-          //     // (integer, optional) maximum depth
-          //     // default: infinity
-          //     "depth": 3,
-          //     // (array of strings, optional) hosts to scan (supports globs)
-          //     // default: ["*"]
-          //     "limit_hosts": ["www.example.com", "example.com", "*.abc.com"]
-          // }
       }
     #+end_src
 *** Success Response
@@ -120,7 +108,16 @@
       }
     #+end_src
 *** Error Responses
-    Only the global error responses defined above apply.
+    A malformed job ID returns 400. A 409 means the job was cancelled and
+    its database transaction was rolled back. The response message reports
+    any failure to remove partial files.
+
+** POST =/snapshots/jobs/{JOB_ID}/cancel=
+   Request cancellation of an active save using its client-generated UUID.
+   Send no request body. A 202 response means the request was accepted.
+   Wait for the original save response to confirm the outcome. A malformed
+   job ID returns 400. A 404 means the job is not active, including when
+   the save request has not registered the ID yet.
 
 ** DELETE =/snapshots/{SNAPSHOT_ID}=
    Delete the snapshot =SNAPSHOT_ID=.
@@ -163,6 +160,36 @@
     #+end_src
 *** Error Responses
     Only the global error responses defined above apply
+
+** POST =/snapshots/archive
+    Creates a Zip archive of the entire web archive. Or potentially specific snapshots
+*** Request
+    Content-Type: application/json
+    #+begin_src json-ts
+      {
+          // (string optional) What we want to be in our archive. Present in case archival wants to be extended to specific snapshots
+          // default: "ALL"
+          // NOTE "ALL" refers to the entire web archive collection, including the db file!
+          "archive": "ALL"
+      }
+    #+end_src
+*** Success Response
+    Code: 200 \\
+    Content-Type: application/zip \\
+    Content-Disposition: attatchment; filename="archive.zip"
+
+    The response body contains the zip archive as binary data that gets streamed to the reciever.
+
+*** Error Responses
+    - Code: 404 \\
+      Content-Type: application/json
+
+      Indicates that the provided "archive" payload item is not "ALL" or refers to a non-existent snapshot.
+
+      #+begin_src json-ts
+        {}
+      #+end_src
+
 
 
 ** GET =/snapshots/{SNAPSHOT_ID}=
@@ -477,6 +504,7 @@
     #+end_src
 *** Error Response
     Only the global error responses defined above apply.
+
 ** GET =/statistics/limits=
 *** Request
     Get requests have empty bodies.
@@ -495,3 +523,156 @@
     #+end_src
 *** Error Response
     Only the global error responses defined above apply.
+
+** POST =/bookmarks/create=
+*** Request
+    Content-Type: application/json
+    #+begin_src json-ts
+      {
+          // (string) user-friendly name of the bookmark
+          "name": "...",
+          // NOTE, exactly one of the following must be specified
+          // (string, optional) ID of the file this bookmark points to
+          "file_id": "...",
+          // (string, optional) ID of the snapshot this bookmark points to
+          "snapshot_id": "..."
+      }
+    #+end_src
+*** Success Response
+    Code: 201 (Created) \\
+    Content-Type: application/json
+    #+begin_src json-ts
+      {
+          // (string) ID of the bookmark
+          "id": "..."
+      }
+    #+end_src
+*** Error Response
+    Only the global error responses defined above apply.
+
+** GET =/bookmarks/{BOOKMARK_ID}=
+   Get information about the bookmark named by BOOKMARK_ID.
+*** Request
+    Get requests have empty bodies.
+*** Success Response
+    Code: 200 (OK) \\
+    Content-Type: application/json
+    #+begin_src json-ts
+      {
+          // (string) echo back the bookmark's ID
+          "id": "...",
+          // (string) the bookmark's name
+          "name": "...",
+          // NOTE only one of the following two fields will be present
+          // (string, optional) the ID of the snapshot this bookmark points to
+          "snapshot_id": "...",
+          // (string, optional) the ID of the file this bookmark points to
+          "file_id": "..."
+      }
+    #+end_src
+*** Error Responses
+    - Code: 404 \\
+      Content-Type: application/json
+
+      Indicates that the passed =BOOKMARK_ID= refers to a non-existent bookmark.
+
+      #+begin_src json-ts
+        {}
+      #+end_src
+
+** POST =/bookmarks/{BOOKMARK_ID}=
+   Modify the bookmark named by BOOKMARK_ID.
+*** Request
+    Content-Type: application/json
+    #+begin_src json-ts
+      {
+          // (string, optional) the new name of the bookmark
+          "name": "...",
+          // NOTE Only one of the following can be present. You can change the
+          // type of entity this bookmark points to using these fields.
+          // (string, optional) ID of the new snapshot this bookmark should point to
+          "snapshot_id": "...",
+          // (string, optional) ID of the new file this bookmark should point to
+          "file_id": "..."
+      }
+    #+end_src
+*** Response
+    Code: 200 (OK) \\
+    Content-Type: application/json
+    #+begin_src json-ts
+      {
+          // (string) echo back the bookmark's ID
+          "id": "...",
+          // (string) the bookmark's name
+          "name": "...",
+          // NOTE only one of the following two fields will be present
+          // (string, optional) the ID of the snapshot this bookmark points to
+          "snapshot_id": "...",
+          // (string, optional) the ID of the file this bookmark points to
+          "file_id": "..."
+      }
+    #+end_src
+*** Error Responses
+    - Code: 404 \\
+      Content-Type: application/json
+
+      Indicates that the passed =BOOKMARK_ID= refers to a non-existent bookmark.
+
+      #+begin_src json-ts
+        {}
+      #+end_src
+
+** QUERY =/search/bookmarks=
+   Make a general query for a list of bookmarks.
+*** Request
+    Content-Type: application/json
+    #+begin_src json-ts
+      {
+          // (string, optional) ID of the bookmark
+          "id": "...",
+          // (string, optional) regexp name to match for the bookmark
+          "name": "...",
+          // NOTE these refer only to the object directly pointed to by the
+          // bookmark. That is, searching for a specific SNAPSHOT_ID does not
+          // also return all files pointed to by that snapshot.
+          // (string, optional) snapshot ID the bookmark points to
+          "snapshot_id": "",
+          // (string, optional) file ID the bookmark points to
+          "file_id": ""
+      }
+    #+end_src
+*** Success Response
+    Code: 200 (OK) \\
+    Content-Type: application/json
+    #+begin_src json-ts
+      // (array of string) bookmark IDs that matched the above search
+      [
+          "...",
+          "..."
+      ]
+    #+end_src
+*** Error Responses
+    Only the global error responses defined above apply.
+
+** DELETE =/bookmarks/{BOOKMARK_ID}=
+   Delete the bookmark identified by =BOOKMARK_ID=.
+*** Request
+    Content-Type: application/json
+    #+begin_src json-ts
+      {}
+    #+end_src
+*** Success Response
+    Code: 202 \\
+    Content-Type: application/json
+    #+begin_src json-ts
+      {}
+    #+end_src
+*** Error Responses
+    - Code: 404 \\
+      Content-Type: application/json
+
+      Indicates that the passed =BOOKMARK_ID= refers to a non-existent bookmark.
+
+      #+begin_src json-ts
+        {}
+      #+end_src

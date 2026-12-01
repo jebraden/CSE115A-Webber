@@ -41,9 +41,7 @@ for live search.
 For task 1.3.2, `snapshot_requested` emits the selected Snapshot. Its optional
 `local_path` can be passed to `ArchiveViewer.open_archive()` once paths are
 provided. Mock entries have no HTML paths; this change does not implement a
-viewer or task 1.2.1's HTML retrieval interface. `favicon_path` is an optional
-local UI asset, not an API field. Icon sources are documented in
-`frontend/src/archive_list/assets/SOURCES.md`.
+viewer or task 1.2.1's HTML retrieval interface.
 
 The archive-list implementation and tests were generated with Codex assistance.
 
@@ -137,7 +135,7 @@ stored with QSettings under Webber/Webber, key appearance/theme, and restored
 on launch. Only Webber controls change: archived websites retain their HTML
 and saved styling. Light colors remain editable in the Designer stylesheet;
 `frontend/src/themes.py` supplies the corresponding neutral dark palette.
-Statistics remains an empty page.
+Statistics uses sample data in demo mode.
 
 The demo application uses nine readable local snapshots via
 UI_DEMO_SNAPSHOTS. Five new handcrafted samples in `demo/samples/` exercise a

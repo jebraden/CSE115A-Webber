@@ -1,11 +1,10 @@
-"""Designer-backed central UI for task 2.2.2.
+"""Central UI with injected archive services and QtAsyncio-owned UI tasks."""
 
-The shell reuses the snapshot service and local archive viewer. Backend capture
-integration can connect capture_requested without changing the Designer layout.
-"""
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import urlsplit
+import asyncio
+import logging
 
 from PySide6.QtCore import (
     QFile,
@@ -45,10 +44,14 @@ from PySide6.QtWidgets import (
     QFontDialog,
     QDialog,
     QDialogButtonBox,
+    QPushButton,
+    QProgressBar,
+    QFileDialog,
+    QMessageBox,
 )
 
-from .archive_list.service import SnapshotService
 from .archive_viewer import ArchiveViewer
+from .archive_service import ArchiveServiceBase, ArchiveDocument
 from .themes import (
     BUTTON_CHARCOAL,
     BUTTON_GRAY_BORDER,
@@ -64,6 +67,10 @@ from .themes import (
 )
 from .viewing import DEFAULTS, normalize_preferences
 from .fonts import FontLibrary
+from .integration_errors import error_text, snapshot_id
+from .api import ArchiveCancelledError
+
+logger = logging.getLogger(__name__)
 
 
 class _CompositionLineEdit(QLineEdit):
@@ -248,10 +255,11 @@ class MainWindow(QMainWindow):
 
     def __init__(
         self,
-        service: SnapshotService,
+        service: ArchiveServiceBase,
         *,
         demo=False,
         settings=None,
+        debounce_ms=200,
         statistics_api=None,
     ):
         super().__init__()
@@ -259,6 +267,19 @@ class MainWindow(QMainWindow):
             settings if settings is not None else QSettings("Webber", "Webber")
         )
         self._service = service
+        self._capture = self._cancel_request = None
+        self._closed = False
+        self._search_request = self._capture_request = None
+        self._bookmark_search_request = None
+        self._document_requests = {}
+        self._tasks = set()
+        self._debounce = QTimer(self)
+        self._debounce.setSingleShot(True)
+        self._debounce.setInterval(debounce_ms)
+        self._debounce.timeout.connect(self.search)
+        self._bookmark_debounce = QTimer(self)
+        self._bookmark_debounce.setSingleShot(True)
+        self._bookmark_debounce.timeout.connect(self.search_bookmarks)
         self._snapshot = None
         self._snapshots = []
         self._windows = {}
@@ -281,6 +302,10 @@ class MainWindow(QMainWindow):
             }
         )
         u = self.ui
+        # Hide initial components
+        u.capturePanel.hide()
+        u.captureOptionsPanel.hide()
+
         # Embed task 2.4.1 in the existing navigation instead of a separate window.
         self.statistics_widget = None
         statistics_layout = u.statisticsContents.layout()
@@ -372,23 +397,51 @@ class MainWindow(QMainWindow):
         self._default_minimum_height = self.minimumHeight()
         u.mainStack.currentChanged.connect(self._update_main_page)
         u.savePageButton.toggled.connect(self._focus_capture)
-        u.cancelCaptureButton.clicked.connect(
-            lambda: u.savePageButton.setChecked(False)
-        )
-        self._update_main_page()
+        u.cancelCaptureButton.clicked.connect(self.cancel_capture)
         u.captureButton.clicked.connect(self.request_capture)
         u.urlInput.returnPressed.connect(self.request_capture)
-        self._search_timer = QTimer(self)
-        self._search_timer.setSingleShot(True)
-        self._search_timer.setInterval(200)
-        self._search_timer.timeout.connect(self.search)
         u.searchInput.textChanged.connect(self._schedule_search)
         u.searchInput.returnPressed.connect(self.search)
+        self.retry_search_button = QPushButton("Retry search", u.archivePanel)
+        self.retry_search_button.clicked.connect(self.search)
+        self.retry_search_button.hide()
+        u.archivePanel.layout().insertWidget(3, self.retry_search_button)
+        self.capture_progress = QProgressBar(u.capturePanel)
+        self.capture_progress.setRange(0, 0)
+        self.capture_progress.hide()
+        u.capturePanel.layout().addWidget(self.capture_progress)
+        u.captureStatus.setTextFormat(Qt.TextFormat.PlainText)
+        u.urlInput.textChanged.connect(self._capture_input_changed)
+        u.captureOptionsButton.toggled.connect(
+            u.captureOptionsPanel.setVisible
+        )
+        u.captureOptionsButton.toggled.connect(
+            lambda expanded: u.captureOptionsButton.setArrowType(
+                Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow
+            )
+        )
+        u.crawlEnabledCheck.toggled.connect(u.crawlFields.setEnabled)
+        u.crawlEnabledCheck.toggled.connect(self._capture_input_changed)
+        u.crawlDepthInput.valueChanged.connect(self._capture_input_changed)
+        u.crawlSameDomainCheck.toggled.connect(self._capture_input_changed)
         u.searchInput.compositionFinished.connect(self.search)
+        self._update_main_page()
         u.snapshotList.currentItemChanged.connect(self._select_item)
         u.pageButton.clicked.connect(self._show_content)
         u.rawButton.clicked.connect(self._show_content)
-        u.openWindowButton.clicked.connect(lambda: self.open_in_window(self._snapshot))
+        u.openWindowButton.clicked.connect(
+            lambda: self.open_in_window(self._snapshot)
+        )
+        u.exportButton.clicked.connect(
+            lambda: self.open_file_browser_dialog("ALL")
+        )
+        self.exportButton = u.exportButton
+
+        u.exportSnapButton.clicked.connect(
+            lambda: self.open_file_browser_dialog(self.current_snapshot())
+        )
+        self.exportSnapButton = u.exportSnapButton
+
         self.popout = QToolButton(u.snapshotList.viewport())
         self.popout.setText("↗")
         self.popout.setToolTip("Open in new window")
@@ -446,10 +499,21 @@ class MainWindow(QMainWindow):
         for spin, decrease, increase in (
             (u.pageZoomInput, u.zoomDecrease, u.zoomIncrease),
             (u.textSizeInput, u.textSizeDecrease, u.textSizeIncrease),
+            (u.crawlDepthInput, u.crawlDepthDecrease, u.crawlDepthIncrease),
         ):
             decrease.clicked.connect(spin.stepDown)
             increase.clicked.connect(spin.stepUp)
             spin.valueChanged.connect(self._update_stepper_buttons)
+
+        # Sidebar tabs
+        for button, page in (
+            (u.sidebarArchivesButton, u.sidebarArchivesPage),
+            (u.sidebarBookmarksButton, u.sidebarBookmarksPage),
+        ):
+            button.clicked.connect(
+                (lambda p: lambda: u.sidebarStack.setCurrentWidget(p))(page)
+            )
+
         self._update_stepper_buttons()
         u.addFontButton.clicked.connect(self.choose_reading_font)
         u.fontCombo.currentTextChanged.connect(self._clear_font_details)
@@ -468,18 +532,39 @@ class MainWindow(QMainWindow):
             280 if page is u.statisticsPage else self._default_minimum_height
         )
 
+    def _start_task(self, coroutine, on_result, on_error):
+        task = asyncio.get_event_loop().create_task(coroutine)
+        self._tasks.add(task)
+
+        def completed(task):
+            self._tasks.discard(task)
+            if task.cancelled():
+                return
+            error = task.exception()
+            if self._closed:
+                return
+            if error is not None:
+                on_error(task, error)
+            else:
+                on_result(task, task.result())
+
+        task.add_done_callback(completed)
+        return task
+
     def set_sidebar_visible(self, visible):
         u = self.ui
         if visible:
-            u.archivePanel.show()
+            u.sidebar.show()
             u.workspaceSplitter.setSizes(self._sidebar_sizes)
         else:
             sizes = u.workspaceSplitter.sizes()
             if sizes[0] > 0:
                 self._sidebar_sizes = sizes
             self.popout.hide()
-            u.archivePanel.hide()
-        u.sidebarToggle.setToolTip("Hide sidebar" if visible else "Show sidebar")
+            u.sidebar.hide()
+        u.sidebarToggle.setToolTip(
+            "Hide sidebar" if visible else "Show sidebar"
+        )
 
     @staticmethod
     def _control_value(control):
@@ -501,6 +586,7 @@ class MainWindow(QMainWindow):
         for spin, decrease, increase in (
             (u.pageZoomInput, u.zoomDecrease, u.zoomIncrease),
             (u.textSizeInput, u.textSizeDecrease, u.textSizeIncrease),
+            (u.crawlDepthInput, u.crawlDepthDecrease, u.crawlDepthIncrease),
         ):
             decrease.setEnabled(spin.value() > spin.minimum())
             increase.setEnabled(spin.value() < spin.maximum())
@@ -566,7 +652,9 @@ class MainWindow(QMainWindow):
         for tab in self._tabs.values():
             tab["viewer"].apply_viewing_preferences(self.viewing_preferences)
         for window in self._windows.values():
-            window.centralWidget().apply_viewing_preferences(self.viewing_preferences)
+            window.centralWidget().apply_viewing_preferences(
+                self.viewing_preferences
+            )
         if persist:
             for key, value in self.viewing_preferences.items():
                 self.settings.setValue("viewing/" + key, value)
@@ -622,60 +710,208 @@ class MainWindow(QMainWindow):
         if visible:
             self.ui.urlInput.setFocus()
 
+    def _capture_input_changed(self):
+        if self._capture_request is None:
+            self.ui.captureStatus.clear()
+            self.ui.captureButton.setText("Save page")
+            self.ui.captureButton.setEnabled(True)
+
     def request_capture(self):
-        if self.ui.urlInput.is_composing:
+        if (
+            self.ui.urlInput.is_composing
+            or self._closed
+            or self._capture_request is not None
+            or not self.ui.captureButton.isEnabled()
+        ):
             return
         url = self.ui.urlInput.text().strip()
+        if not url:
+            return
+        start_archive = getattr(self._service, "start_archive", None)
+        if start_archive is None:
+            # Keep the Designer/demo seam explicit; demo saves never pretend
+            # to persist a webpage.
+            self.capture_requested.emit(url)
+            self.ui.captureStatus.setText("Saving is unavailable.")
+            return
+        options = {}
+        if self.ui.crawlEnabledCheck.isChecked():
+            self.ui.crawlDepthInput.interpretText()
+            options["crawl"] = {
+                "enable": True,
+                "depth": self.ui.crawlDepthInput.value(),
+                "top_level_only": self.ui.crawlSameDomainCheck.isChecked(),
+            }
         try:
-            parts = urlsplit(url)
-            valid = parts.scheme.lower() in ("http", "https") and bool(parts.hostname)
-            # Accessing port also validates malformed port values.
-            parts.port
-        except ValueError:
-            valid = False
-        if not valid:
-            self.ui.captureStatus.setText("Invalid URL.")
-            self.ui.urlInput.setFocus()
+            self._capture = capture = start_archive(url, **options)
+        except NotImplementedError:
+            # Service doesn't actually support captures (demo mode)
+            self.capture_requested.emit(url)
+            self.ui.captureStatus.setText("Saving is unavailable.")
             return
         self.capture_requested.emit(url)
-        self.ui.captureStatus.setText("Saving is unavailable.")
+
+        async def operation():
+            return snapshot_id(await capture.result())
+
+        self.ui.urlInput.setEnabled(False)
+        self.ui.captureOptionsPanel.setEnabled(False)
+        self.ui.captureButton.setEnabled(False)
+        self.capture_progress.show()
+        self.ui.captureStatus.setText("Saving page…")
+        self._capture_request = self._start_task(
+            self._capture_operation(url, options),
+            self._capture_result,
+            self._capture_error,
+        )
+
+    async def _capture_operation(self, url, options):
+        result = await self._capture.result()
+        return snapshot_id(result)
+
+    def cancel_capture(self):
+        if self._capture is None:
+            self.ui.savePageButton.setChecked(False)
+            return
+        if self._cancel_request is not None:
+            return
+        self.ui.cancelCaptureButton.setEnabled(False)
+        self.ui.captureStatus.setText("Cancelling…")
+        self._cancel_request = self._start_task(
+            self._capture.cancel(),
+            self._cancel_result,
+            self._cancel_error,
+        )
+
+    def _cancel_result(self, request, accepted):
+        if request == self._cancel_request and not accepted:
+            self._cancel_error(request, None)
+
+    def _cancel_error(self, request, failure):
+        if request != self._cancel_request:
+            return
+        self._cancel_request = None
+        self.ui.cancelCaptureButton.setEnabled(True)
+        self.ui.captureStatus.setText(
+            "Could not confirm cancellation. Save still pending."
+        )
+
+    def _finish_capture(self):
+        self._capture_request = None
+        self._capture = self._cancel_request = None
+        self.capture_progress.hide()
+        self.ui.urlInput.setEnabled(True)
+        self.ui.captureOptionsPanel.setEnabled(True)
+        self.ui.cancelCaptureButton.setEnabled(True)
+
+    def _capture_result(self, request_id, value):
+        if self._closed or request_id != self._capture_request:
+            return
+        self._finish_capture()
+        self.ui.captureButton.setText("Saved")
+        self.ui.captureButton.setEnabled(False)
+        self.ui.captureStatus.setText("Page saved. Snapshot: " + value)
+        self.search()
+
+    def _capture_error(self, request_id, failure):
+        if self._closed or request_id != self._capture_request:
+            return
+        self._finish_capture()
+        self.ui.captureButton.setEnabled(True)
+        if isinstance(failure, ArchiveCancelledError):
+            self.ui.captureButton.setText("Save page")
+            self.ui.captureStatus.setText(
+                error_text(failure) + " URL and options kept."
+            )
+        else:
+            self.ui.captureButton.setText("Retry")
+            self.ui.captureStatus.setText(error_text(failure) + " URL kept.")
+            logger.debug("Archive request failed", exc_info=failure)
+        self.ui.urlInput.setFocus()
+
+    def _invalidate_search(self):
+        if self._search_request is not None:
+            self._search_request.cancel()
+            self._search_request = None
+        self.ui.snapshotList.setEnabled(False)
 
     def _schedule_search(self):
-        self._search_timer.stop()
-        if not self.ui.searchInput.is_composing:
-            self._search_timer.start()
+        if self.ui.searchInput.is_composing:
+            self._debounce.stop()
+            return
+        self._invalidate_search()
+        self.ui.archiveCount.setText("Searching…")
+        self._debounce.start()
+
+    def _invalidate_bookmark_search(self):
+        if self._bookmark_search_request is not None:
+            self._bookmark_search_request.cancel()
+            self._bookmark_search_request = None
+        self.ui.bookmarkList.setEnabled(False)
+
+    def search_bookmarks(self, *_):
+        if self._closed:
+            return
+        self._bookmark_debounce.stop()
+        self._invalidate_bookmark_search()
+        query = self.ui.bookmarkSearch.text().strip()
+        # TODO write
+
+    def _bookmark_search_error(self, request_id, failure):
+        # TODO write
+        pass
 
     def search(self, *_):
-        self._search_timer.stop()
-        if self.ui.searchInput.is_composing:
+        if self._closed or self.ui.searchInput.is_composing:
             return
+        self._debounce.stop()
+        self._invalidate_search()
+        self.retry_search_button.hide()
+        self.ui.archiveCount.setText("Searching…")
+        query = self.ui.searchInput.text().strip()
+        self._search_request = self._start_task(
+            self._service.search_snapshots(query),
+            self._search_result,
+            self._search_error,
+        )
+
+    def _search_error(self, request_id, failure):
+        if self._closed or request_id != self._search_request:
+            return
+        self._search_request = None
+        self._snapshots = []
+        self.ui.snapshotList.clear()
+        self.ui.snapshotList.setEnabled(True)
+        self.ui.archiveCount.setText("Could not load archives")
+        self.retry_search_button.show()
+        self.statusBar().showMessage(error_text(failure))
+        logger.debug("Search failed", exc_info=failure)
+
+    def _search_result(self, request_id, snapshots):
+        if self._closed or request_id != self._search_request:
+            return
+        self._search_request = None
         u = self.ui
         self._hover_item = None
         self.popout.hide()
         u.snapshotList.blockSignals(True)
         u.snapshotList.clear()
-        try:
-            self._snapshots = list(
-                self._service.search_snapshots(u.searchInput.text().strip())
-            )
-        except Exception:
-            self._snapshots = []
-            u.snapshotList.blockSignals(False)
-            u.archiveCount.setText("Could not load snapshots")
-            if not self._tabs:
-                u.emptyMessage.setText("Could not load archives.")
-            self.statusBar().clearMessage()
-            return
+        self._snapshots = snapshots
         for snapshot in self._snapshots:
-            date = snapshot.archived_at.astimezone().strftime("%b %d, %Y · %I:%M %p")
-            item = QListWidgetItem(f"{snapshot.url}\n{date}")
+            date = snapshot.archived_at.astimezone().strftime(
+                "%b %d, %Y · %I:%M %p"
+            )
+            item = QListWidgetItem(
+                f"{snapshot.url}\n{date}\nID: {snapshot.id}"
+            )
             item.setData(Qt.ItemDataRole.UserRole, snapshot)
-            item.setToolTip(f"{snapshot.url}\n{date}")
-            item.setSizeHint(QSize(230, 76))
+            item.setToolTip(f"{snapshot.url}\n{date}\nID: {snapshot.id}")
+            item.setSizeHint(QSize(230, 96))
             u.snapshotList.addItem(item)
         count = len(self._snapshots)
         u.archiveCount.setText(f"{count} snapshot{'s' if count != 1 else ''}")
         u.snapshotList.blockSignals(False)
+        u.snapshotList.setEnabled(True)
         if self._active_tab_id is not None:
             self._sync_list_selection()
         else:
@@ -706,25 +942,27 @@ class MainWindow(QMainWindow):
         viewer.apply_viewing_preferences(self.viewing_preferences)
         viewer.setHtml("")
         self._browser_pages.addWidget(viewer)
-        source, available = "", False
-        try:
-            path = self._local_path(snapshot)
-            source = path.read_text(encoding="utf-8", errors="replace")
-            viewer.open_archive(str(path))
-            available = True
-        except (OSError, ValueError):
-            pass
         self._tabs[snapshot.id] = {
             "snapshot": snapshot,
             "viewer": viewer,
-            "source": source,
-            "available": available,
+            "source": "",
+            "available": False,
+            "loading": True,
+            "document": None,
             "raw": False,
             "raw_scroll": 0,
         }
+        request_id = self._start_task(
+            self._service.load_archive(snapshot),
+            self._document_result,
+            self._document_error,
+        )
+        self._document_requests[request_id] = snapshot.id
         parts = urlsplit(snapshot.url)
         title = (
-            parts.path.rstrip("/").rsplit("/", 1)[-1] or parts.hostname or snapshot.url
+            parts.path.rstrip("/").rsplit("/", 1)[-1]
+            or parts.hostname
+            or snapshot.url
         )
         self.tab_bar.blockSignals(True)
         index = self.tab_bar.addTab(title)
@@ -738,24 +976,58 @@ class MainWindow(QMainWindow):
         close_button.setIcon(
             QIcon(
                 str(
-                    Path(__file__).with_name("ui") / "icons" / f"close-{self.theme}.svg"
+                    Path(__file__).with_name("ui")
+                    / "icons"
+                    / f"close-{self.theme}.svg"
                 )
             )
         )
         close_button.clicked.connect(
             lambda _checked=False, key=snapshot.id: self._close_tab_id(key)
         )
-        self.tab_bar.setTabButton(index, QTabBar.ButtonPosition.LeftSide, close_host)
+        self.tab_bar.setTabButton(
+            index, QTabBar.ButtonPosition.LeftSide, close_host
+        )
         self.tab_bar.setTabToolTip(
             index,
             snapshot.url
             + "\n"
-            + snapshot.archived_at.astimezone().strftime("%b %d, %Y · %I:%M %p"),
+            + snapshot.archived_at.astimezone().strftime(
+                "%b %d, %Y · %I:%M %p"
+            ),
         )
         self.tab_bar.blockSignals(False)
         self.tab_bar.setCurrentIndex(index)
         self._activate_tab(index)
         self.snapshot_requested.emit(snapshot)
+
+    def _document_result(self, request_id, document):
+        key = self._document_requests.pop(request_id, None)
+        if self._closed or key not in self._tabs:
+            return
+        state = self._tabs[key]
+        state.update(
+            source=document.source,
+            document=document,
+            available=True,
+            loading=False,
+        )
+        state["viewer"].display_document(document)
+        if key == self._active_tab_id:
+            self._active_tab_id = None
+            self._activate_tab(self.tab_bar.currentIndex())
+        if state.pop("popout", False):
+            self.open_in_window(state["snapshot"])
+
+    def _document_error(self, request_id, failure):
+        key = self._document_requests.pop(request_id, None)
+        if self._closed or key not in self._tabs:
+            return
+        self._tabs[key]["loading"] = False
+        if key == self._active_tab_id:
+            self.ui.emptyMessage.setText("Archived file is unavailable.")
+            self.statusBar().showMessage(error_text(failure))
+        logger.debug("Open archive failed", exc_info=failure)
 
     def _save_tab_state(self):
         state = self._tabs.get(self._active_tab_id)
@@ -782,7 +1054,9 @@ class MainWindow(QMainWindow):
         self.ui.currentUrl.setText(self._snapshot.url)
         self.ui.snapshotDate.setText(
             "Saved "
-            + self._snapshot.archived_at.astimezone().strftime("%b %d, %Y · %I:%M %p")
+            + self._snapshot.archived_at.astimezone().strftime(
+                "%b %d, %Y · %I:%M %p"
+            )
         )
         self.ui.rawHtml.setPlainText(state["source"])
         self.ui.rawHtml.verticalScrollBar().setValue(state["raw_scroll"])
@@ -792,7 +1066,11 @@ class MainWindow(QMainWindow):
         if state["available"]:
             self._show_content()
         else:
-            self.ui.emptyMessage.setText("Archived file is unavailable.")
+            self.ui.emptyMessage.setText(
+                "Loading archive…"
+                if state.get("loading")
+                else "Archived file is unavailable."
+            )
             self.ui.viewerStack.setCurrentWidget(self.ui.emptyPage)
         self._sync_list_selection()
         self.statusBar().clearMessage()
@@ -833,6 +1111,10 @@ class MainWindow(QMainWindow):
             return
         key = self.tab_bar.tabData(index)
         state = self._tabs.pop(key)
+        for request_id, tab_id in tuple(self._document_requests.items()):
+            if tab_id == key:
+                request_id.cancel()
+                self._document_requests.pop(request_id)
         self.tab_bar.removeTab(index)
         self._browser_pages.removeWidget(state["viewer"])
         state["viewer"].deleteLater()
@@ -852,10 +1134,14 @@ class MainWindow(QMainWindow):
 
     def _show_content(self):
         if self._active_tab_id in self._tabs:
-            self._tabs[self._active_tab_id]["raw"] = self.ui.rawButton.isChecked()
+            self._tabs[self._active_tab_id][
+                "raw"
+            ] = self.ui.rawButton.isChecked()
         if self.ui.openWindowButton.isEnabled():
             self.ui.viewerStack.setCurrentWidget(
-                self.ui.rawPage if self.ui.rawButton.isChecked() else self.ui.webPage
+                self.ui.rawPage
+                if self.ui.rawButton.isChecked()
+                else self.ui.webPage
             )
 
     def _position_popout(self, item):
@@ -870,7 +1156,9 @@ class MainWindow(QMainWindow):
 
     def _popout_hovered(self):
         if self._hover_item is not None:
-            self.open_in_window(self._hover_item.data(Qt.ItemDataRole.UserRole))
+            self.open_in_window(
+                self._hover_item.data(Qt.ItemDataRole.UserRole)
+            )
 
     def eventFilter(self, obj, event):
         u = self.ui
@@ -898,9 +1186,18 @@ class MainWindow(QMainWindow):
         return super().eventFilter(obj, event)
 
     def open_in_window(self, snapshot):
-        try:
-            path = self._local_path(snapshot)
-        except (OSError, ValueError) as exc:
+        if snapshot is None:
+            return
+        state = self._tabs.get(snapshot.id)
+        if state is None:
+            self.open_in_tab(snapshot)
+            self._tabs[snapshot.id]["popout"] = True
+            return
+        if state.get("loading"):
+            state["popout"] = True
+            return
+        document = state.get("document")
+        if document is None:
             self.statusBar().showMessage("Archived file is unavailable.")
             return
         if snapshot.id in self._windows:
@@ -915,7 +1212,7 @@ class MainWindow(QMainWindow):
         window.resize(1000, 720)
         viewer = ArchiveViewer(window)
         viewer.apply_viewing_preferences(self.viewing_preferences)
-        viewer.open_archive(str(path))
+        viewer.display_document(document)
         window.setCentralWidget(viewer)
         self._windows[snapshot.id] = window
         window.destroyed.connect(
@@ -924,9 +1221,76 @@ class MainWindow(QMainWindow):
         window.show()
 
     def closeEvent(self, event):
-        self._search_timer.stop()
+        self._closed = True
+        self._debounce.stop()
+        for task in tuple(self._tasks):
+            task.cancel()
+        self._document_requests.clear()
+        close_service = getattr(self._service, "close", None)
+        if close_service is not None:
+            close_service()
         if self.statistics_widget is not None:
             self.statistics_widget._handle_cancel()
         for window in list(self._windows.values()):
             window.close()
         super().closeEvent(event)
+
+    def export_button_control(self, enabled: bool):
+        self.exportButton.setEnabled(enabled)
+        self.exportSnapButton.setEnabled(enabled)
+
+    def current_snapshot(self) -> str | None:
+        state = self._tabs.get(self._active_tab_id)
+
+        if state is None or not state["available"]:
+            return None
+
+        snapshot = state["snapshot"]
+
+        if not snapshot:
+            return None
+
+        return snapshot.id
+
+    def open_file_browser_dialog(self, option: str):
+        if not option:
+            QMessageBox.critical(
+                self,
+                "Unable to Export!",
+                "You cannot export a specific snapshot with no snapshot in view!",
+            )
+            return
+
+        directory = QFileDialog.getExistingDirectory(
+            self, "Select a Directory to export to", ""
+        )
+        if directory:
+            self.export_button_control(False)
+            self._perform_export_task(directory, option)
+
+    def _perform_export_task(self, destination: str, option: str):
+        task = asyncio.create_task(
+            self._service.export_archive(option, destination)
+        )
+        task.add_done_callback(self._on_export_finish)
+
+    def _on_export_finish(self, task):
+        name = None
+        try:
+            if task.cancelled():
+                return
+            if task.exception() is not None:
+                QMessageBox.critical(
+                    self,
+                    "Export task failed!",
+                    "An error occured exporting the archive.",
+                )
+            else:
+                final_name = task.result()
+                QMessageBox.information(
+                    self,
+                    "Export Complete",
+                    f"Archive exported to {final_name}",
+                )
+        finally:
+            self.export_button_control(True)

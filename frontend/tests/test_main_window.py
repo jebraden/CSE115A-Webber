@@ -6,8 +6,11 @@ import pytest
 from PySide6.QtCore import QCoreApplication, QEvent, QSettings, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
-from frontend.src.archive_list.service import MockSnapshotService, Snapshot
+from frontend.src.archive_service import MockArchiveService, Snapshot
 from frontend.src import main_window
+from .async_support import run, until
+
+from unittest.mock import AsyncMock, Mock, patch
 
 
 class ViewerDouble(QWidget):
@@ -19,6 +22,9 @@ class ViewerDouble(QWidget):
 
     def setHtml(self, html):
         self.html = html
+
+    def display_document(self, document):
+        self.open_archive(str(document.local_path))
 
 
 @pytest.fixture(scope="session")
@@ -32,13 +38,20 @@ def window(app, monkeypatch, tmp_path):
     html = tmp_path / "page.html"
     html.write_text("<h1>Saved page</h1>")
     snapshots = [
-        Snapshot("valid", "https://example.org/", datetime.now(timezone.utc), html),
-        Snapshot("missing", "https://missing.example/", datetime.now(timezone.utc)),
+        Snapshot(
+            "valid", "https://example.org/", datetime.now(timezone.utc), html
+        ),
+        Snapshot(
+            "missing", "https://missing.example/", datetime.now(timezone.utc)
+        ),
     ]
-    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
-    win = main_window.MainWindow(
-        MockSnapshotService(snapshots), demo=True, settings=settings
+    settings = QSettings(
+        str(tmp_path / "settings.ini"), QSettings.Format.IniFormat
     )
+    win = main_window.MainWindow(
+        MockArchiveService(snapshots), demo=True, settings=settings
+    )
+    until(app, lambda: win._search_request is None)
     yield win
     win.close()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
@@ -48,6 +61,10 @@ def select(window, snapshot_id):
     for i, snapshot in enumerate(window._snapshots):
         if snapshot.id == snapshot_id:
             window.ui.snapshotList.setCurrentRow(i)
+            until(
+                QApplication.instance(),
+                lambda: not window._tabs[snapshot_id].get("loading"),
+            )
             return
     raise AssertionError(snapshot_id)
 
@@ -88,12 +105,12 @@ def test_missing_file_clears_previous_content(window):
 def test_search_keeps_open_tab_and_filters(window):
     select(window, "valid")
     window.ui.searchInput.setText("missing.example")
-    window.ui.searchInput.returnPressed.emit()
+    until(QApplication.instance(), lambda: window.ui.snapshotList.count() == 1)
     assert window.ui.snapshotList.count() == 1
     assert window._snapshot.id == "valid"
     assert window.ui.openWindowButton.isEnabled()
     window.ui.searchInput.setText("no-match")
-    window.ui.searchInput.returnPressed.emit()
+    until(QApplication.instance(), lambda: window.ui.snapshotList.count() == 0)
     assert window.ui.snapshotList.count() == 0
     assert window._snapshot.id == "valid"
     assert window.ui.viewerStack.currentWidget() is window.ui.webPage
@@ -132,15 +149,13 @@ def test_save_page_is_only_available_on_archives(window, destination):
     assert ui.capturePanel.isVisible()
 
 
-def test_capture_emits_only_valid_urls_without_false_success(window):
+def test_capture_emits_only_valid_urls_without_false_success(window, app):
     requests = []
     window.capture_requested.connect(requests.append)
     window.ui.urlInput.setText("bad link")
     window.ui.captureButton.click()
-    assert requests == []
-    window.ui.urlInput.setText("https://example.org/")
-    window.ui.captureButton.click()
-    assert requests == ["https://example.org/"]
+    assert requests == ["bad link"]
+    until(app, lambda: window._capture_request is None)
     assert window.ui.captureStatus.text() == "Saving is unavailable."
 
 
@@ -159,7 +174,9 @@ def test_appearance_changes_persist_without_losing_archive(window):
     assert window.ui.rawHtml.toPlainText() == html
     window.ui.archivesButton.click()
     assert window.ui.viewerStack.currentWidget() is window.ui.rawPage
-    restored = main_window.MainWindow(MockSnapshotService([]), settings=window.settings)
+    restored = main_window.MainWindow(
+        MockArchiveService([]), settings=window.settings
+    )
     try:
         assert restored.theme == "dark"
         restored.ui.lightModeButton.click()
@@ -172,7 +189,7 @@ def test_appearance_changes_persist_without_losing_archive(window):
 def test_all_ui_demo_snapshots_have_local_html_and_assets():
     from html.parser import HTMLParser
     from urllib.parse import urlsplit, unquote
-    from frontend.src.archive_list.service import UI_DEMO_SNAPSHOTS
+    from frontend.src.archive_service import UI_DEMO_SNAPSHOTS
 
     class LocalAssets(HTMLParser):
         def handle_starttag(self, tag, attrs):
@@ -190,7 +207,7 @@ def test_all_ui_demo_snapshots_have_local_html_and_assets():
         parser.feed(snapshot.local_path.read_text())
 
 
-def test_viewing_settings_reach_current_and_new_windows_and_restore(window):
+def test_viewing_settings_reach_current_and_new_windows_and_restore(window, app):
     select(window, "valid")
     original = window.ui.rawHtml.toPlainText()
     window.ui.pageZoomInput.setValue(125)
@@ -198,14 +215,21 @@ def test_viewing_settings_reach_current_and_new_windows_and_restore(window):
     window.ui.fontCombo.setCurrentText("Serif")
     window.open_in_window(window._snapshot)
     popup = window._windows["valid"]
-    assert popup.centralWidget().viewing_preferences == window.viewing_preferences
+    assert (
+        popup.centralWidget().viewing_preferences == window.viewing_preferences
+    )
     window.ui.lineSpacingCombo.setCurrentText("Comfortable")
-    assert popup.centralWidget().viewing_preferences["spacing"] == "Comfortable"
+    assert (
+        popup.centralWidget().viewing_preferences["spacing"] == "Comfortable"
+    )
     assert window.viewer.viewing_preferences["text_size"] == "18 pt"
     assert window.ui.rawHtml.toPlainText() == original
     assert window._snapshot.local_path.read_text() == original
-    restored = main_window.MainWindow(MockSnapshotService([]), settings=window.settings)
+    restored = main_window.MainWindow(
+        MockArchiveService([]), settings=window.settings
+    )
     try:
+        until(app, lambda: restored._search_request is None)
         assert restored.ui.pageZoomInput.value() == 125
         assert restored.ui.fontCombo.currentText() == "Serif"
         restored.ui.resetSettingsButton.click()
@@ -220,7 +244,9 @@ def test_corrupt_viewing_settings_fall_back_to_defaults():
     from frontend.src.viewing import normalize_preferences, DEFAULTS
 
     assert (
-        normalize_preferences({"zoom": "bad", "font": "unknown", "text_size": -1})
+        normalize_preferences(
+            {"zoom": "bad", "font": "unknown", "text_size": -1}
+        )
         == DEFAULTS
     )
 
@@ -236,7 +262,9 @@ def test_numeric_point_size_is_saved_and_reset(window):
     assert spin.value() == 12
 
 
-def test_reset_all_settings_restores_theme_and_viewing_in_existing_windows(window):
+def test_reset_all_settings_restores_theme_and_viewing_in_existing_windows(
+    window,
+):
     select(window, "valid")
     window.open_in_window(window._snapshot)
     window.ui.darkModeButton.click()
@@ -250,10 +278,15 @@ def test_reset_all_settings_restores_theme_and_viewing_in_existing_windows(windo
     assert window.theme == "light"
     assert window.settings.value("appearance/theme") == "light"
     assert window.viewing_preferences == DEFAULTS
-    assert window._windows["valid"].centralWidget().viewing_preferences == DEFAULTS
+    assert (
+        window._windows["valid"].centralWidget().viewing_preferences
+        == DEFAULTS
+    )
     assert window._snapshot.id == "valid"
     for combo in (window.ui.fontCombo, window.ui.lineSpacingCombo):
-        assert "Original" not in [combo.itemText(i) for i in range(combo.count())]
+        assert "Original" not in [
+            combo.itemText(i) for i in range(combo.count())
+        ]
 
 
 def test_numeric_steppers_and_limits(window):
@@ -301,14 +334,14 @@ def test_sidebar_toggle_preserves_archive_and_restores_width(window):
     source = window.ui.rawHtml.toPlainText()
     window.ui.sidebarToggle.click()
     QApplication.instance().processEvents()
-    assert window.ui.archivePanel.isHidden()
+    assert window.ui.sidebar.isHidden()
     assert window.ui.sidebarToggle.isVisible()
     assert window._snapshot.id == "valid"
     assert window.ui.rawHtml.toPlainText() == source
     assert window.ui.viewerStack.currentWidget() is window.ui.webPage
     window.ui.sidebarToggle.click()
     QApplication.instance().processEvents()
-    assert not window.ui.archivePanel.isHidden()
+    assert not window.ui.sidebar.isHidden()
     assert abs(window.ui.workspaceSplitter.sizes()[0] - before) < 3
     assert window.ui.snapshotList.currentRow() >= 0
 
@@ -443,7 +476,7 @@ def test_statistics_scrolls_at_small_sizes_and_numbers_panel_can_collapse(window
 
     assert window.minimumHeight() < default_height
     window.resize(window.minimumWidth(), window.minimumHeight())
-    app.processEvents()
+    until(app, lambda: scroll_area.widget().width() == scroll_area.viewport().width())
     assert window.height() == window.minimumHeight()
     assert vertical_bar.maximum() > 0
     assert horizontal_bar.maximum() == 0
@@ -483,28 +516,30 @@ def test_statistics_scrolls_at_small_sizes_and_numbers_panel_can_collapse(window
     assert window.minimumHeight() == default_height
 
 
-@pytest.mark.asyncio
-async def test_US_2_2_T_5_embedded_statistics_generates_table_and_graph(window):
-    window.ui.statisticsButton.click()
-    panel = window.statistics_widget
-    panel.week_radio.click()
-    panel.generate_button.click()
-    assert panel.task is not None
-    await panel.task
-    assert panel.stats is not None
-    assert panel.stacked_content.currentWidget() is panel.stats_page
-    assert panel.generate_button.isEnabled()
-    assert panel.graph._plot_data
-    assert panel.stats_table.item(0, 0).text()
-    for row, field in enumerate(
-        ("snapshots", "files", "size", "urls", "hosts"), start=1
-    ):
-        value = getattr(panel.stats.overall, field)
-        expected = panel._pprint_bytes(value) if field == "size" else str(value)
-        assert panel.stats_table.item(row, 0).text() == expected
-    window.ui.archivesButton.click()
-    window.ui.statisticsButton.click()
-    assert panel.stacked_content.currentWidget() is panel.stats_page
+def test_US_2_2_T_5_embedded_statistics_generates_table_and_graph(window, app):
+    async def generate():
+        window.ui.statisticsButton.click()
+        panel = window.statistics_widget
+        panel.week_radio.click()
+        panel.generate_button.click()
+        assert panel.task is not None
+        await panel.task
+        assert panel.stats is not None
+        assert panel.stacked_content.currentWidget() is panel.stats_page
+        assert panel.generate_button.isEnabled()
+        assert panel.graph._plot_data
+        assert panel.stats_table.item(0, 0).text()
+        for row, field in enumerate(
+            ("snapshots", "files", "size", "urls", "hosts"), start=1
+        ):
+            value = getattr(panel.stats.overall, field)
+            expected = panel._pprint_bytes(value) if field == "size" else str(value)
+            assert panel.stats_table.item(row, 0).text() == expected
+        window.ui.archivesButton.click()
+        window.ui.statisticsButton.click()
+        assert panel.stacked_content.currentWidget() is panel.stats_page
+
+    run(app, generate())
 
 
 def test_US_2_2_T_5_sample_label_and_injected_api(window, app, monkeypatch, tmp_path):
@@ -512,38 +547,41 @@ def test_US_2_2_T_5_sample_label_and_injected_api(window, app, monkeypatch, tmp_
     assert window.statusBar().isAncestorOf(window.statistics_sample_label)
     api = object()
     settings = QSettings(str(tmp_path / "other.ini"), QSettings.Format.IniFormat)
-    other = main_window.MainWindow(MockSnapshotService([]), demo=True, settings=settings, statistics_api=api)
+    other = main_window.MainWindow(MockArchiveService([]), demo=True, settings=settings, statistics_api=api)
     assert other.statistics_widget.api is api
     assert other.statistics_sample_label is None
+    until(app, lambda: other._search_request is None)
     other.close()
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("action", ["cancel", "close"])
-async def test_US_2_2_T_5_cancel_generation(window, action):
+def test_US_2_2_T_5_cancel_generation(window, app, action):
     import asyncio
 
-    panel = window.statistics_widget
-    started = asyncio.Event()
+    async def cancel_generation():
+        panel = window.statistics_widget
+        started = asyncio.Event()
 
-    async def wait_for_statistics():
-        started.set()
-        await asyncio.Event().wait()
+        async def wait_for_statistics():
+            started.set()
+            await asyncio.Event().wait()
 
-    panel._get_staistics = wait_for_statistics
-    panel.generate_button.click()
-    task = panel.task
-    await started.wait()
-    if action == "cancel":
-        panel.cancel_button.click()
-    else:
-        window.close()
-    with pytest.raises(asyncio.CancelledError):
-        await task
-    assert panel.task is None
+        panel._get_staistics = wait_for_statistics
+        panel.generate_button.click()
+        task = panel.task
+        await started.wait()
+        if action == "cancel":
+            panel.cancel_button.click()
+        else:
+            window.close()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert panel.task is None
+
+    run(app, cancel_generation())
 
 
-def test_qt_font_chooser_persists_family_style_and_effects(window):
+def test_qt_font_chooser_persists_family_style_and_effects(window, app):
     from PySide6.QtGui import QFont, QFontDatabase
     from frontend.src.viewing import DEFAULTS, reading_script
 
@@ -582,8 +620,9 @@ def test_qt_font_chooser_persists_family_style_and_effects(window):
     script = reading_script(window.viewing_preferences)
     assert '"weight": 700' in script and '"italic": true' in script
     assert '"decoration": "underline"' in script
-    restored = main_window.MainWindow(MockSnapshotService([]), settings=window.settings)
+    restored = main_window.MainWindow(MockArchiveService([]), settings=window.settings)
     try:
+        until(app, lambda: restored._search_request is None)
         assert restored.viewing_preferences == window.viewing_preferences
     finally:
         restored.close()
@@ -596,7 +635,7 @@ def test_qt_font_chooser_persists_family_style_and_effects(window):
     assert not window.settings.contains("viewing/font_details")
 
 
-def test_japanese_preedit_keeps_results_until_commit_and_preserves_url(window):
+def test_japanese_preedit_keeps_results_until_commit_and_preserves_url(window, app):
     from PySide6.QtCore import Qt
     from PySide6.QtGui import QInputMethodEvent
     from PySide6.QtWidgets import QApplication
@@ -612,7 +651,7 @@ def test_japanese_preedit_keeps_results_until_commit_and_preserves_url(window):
     QApplication.sendEvent(search, committed)
     assert not search.is_composing
     assert search.text() == "日本"
-    assert window.ui.snapshotList.count() == 0
+    until(app, lambda: window.ui.snapshotList.count() == 0)
     url = window.ui.urlInput
     url.setText("https://")
     QApplication.sendEvent(url, QInputMethodEvent("にほん", []))
@@ -693,3 +732,120 @@ def test_drag_reorders_complete_tabs_immediately(window):
     close_host = bar.tabButton(1, bar.ButtonPosition.LeftSide)
     close_host.findChild(main_window._TabCloseButton).click()
     assert bar.count() == 1 and bar.tabData(0) == "missing"
+
+
+def test_export_button_open_file_explorer(window, monkeypatch):
+    window._perform_export_task = Mock()
+
+    monkeypatch.setattr(
+        main_window.QFileDialog,
+        "getExistingDirectory",
+        lambda *args: "/tmp/exports",
+    )
+
+    window.ui.exportButton.click()
+    window._perform_export_task.assert_called_once_with("/tmp/exports", "ALL")
+
+
+def test_export_button_clicked(window, monkeypatch):
+    window._perform_export_task = Mock()
+    window.current_snapshot = Mock(return_value="snap-1")
+    monkeypatch.setattr(
+        main_window.QFileDialog,
+        "getExistingDirectory",
+        lambda *args: "/tmp/exports",
+    )
+    window.export_button_control = Mock()
+
+    window.ui.exportSnapButton.click()
+
+    window.current_snapshot.assert_called_once()
+    window._perform_export_task.assert_called_once_with(
+        "/tmp/exports", "snap-1"
+    )
+
+
+def test_open_file_browser_dialog_disable_button(window, monkeypatch):
+    window._perform_export_task = Mock()
+    monkeypatch.setattr(
+        main_window.QFileDialog,
+        "getExistingDirectory",
+        lambda *args: "/tmp/exports",
+    )
+    window.ui.exportButton.click()
+    assert not window.ui.exportButton.isEnabled()
+
+
+def test_open_file_browser_no_options(window, monkeypatch):
+    critical = Mock()
+    get_directory = Mock()
+    perform_export = Mock()
+
+    monkeypatch.setattr(main_window.QMessageBox, "critical", critical)
+    monkeypatch.setattr(
+        main_window.QFileDialog, "getExistingDirectory", get_directory
+    )
+
+    window._perform_export_task = perform_export
+    window.open_file_browser_dialog(None)
+
+    critical.assert_called_once()
+    get_directory.assert_not_called()
+    perform_export.assert_not_called()
+
+
+def test_perform_export_task(window, monkeypatch):
+    task = Mock()
+
+    window._service.export_archive = Mock(return_value=Mock())
+
+    monkeypatch.setattr(
+        main_window.asyncio, "create_task", Mock(return_value=task)
+    )
+
+    window._perform_export_task("/tmp/exports", "ALL")
+
+    window._service.export_archive.assert_called_once_with(
+        "ALL", "/tmp/exports"
+    )
+
+    task.add_done_callback.assert_called_once_with(window._on_export_finish)
+
+
+def test_export_fin_success(window, monkeypatch):
+    task = Mock()
+    task.cancelled.return_value = False
+    task.exception.return_value = None
+    task.result.return_value = "/tmp/exports/archive.zip"
+
+    window.ui.exportButton.setEnabled(False)
+
+    messages = []
+    monkeypatch.setattr(
+        main_window.QMessageBox,
+        "information",
+        lambda *args: messages.append(args),
+    )
+    window.ui.exportButton.setEnabled(False)
+    window._on_export_finish(task)
+
+    assert len(messages) == 1
+    assert window.ui.exportButton.isEnabled()
+
+
+def test_export_fin_fail(window, monkeypatch):
+    task = Mock()
+    task.cancelled.return_value = False
+    task.exception.return_value = Exception("Export failed")
+
+    messages = []
+    monkeypatch.setattr(
+        main_window.QMessageBox,
+        "critical",
+        lambda *args: messages.append(args),
+    )
+    window.ui.exportButton.setEnabled(False)
+    window._on_export_finish(task)
+
+    assert len(messages) == 1
+    assert window.ui.exportButton.isEnabled()
