@@ -24,5 +24,5 @@ endpoints.
 
 ## Acceptance criteria
 - Bookmarks can be created, searched, and deleted
-- Bookmarks can be edited (recreated behind the scenes)
+- Bookmarks can be edited
 - Tests written for any utility functions that end up being needed
