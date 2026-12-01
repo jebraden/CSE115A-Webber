@@ -1,15 +1,13 @@
 """Failures at the UI/service boundary. HTTP errors use the shared API hierarchy."""
 import httpx
 from .api import APIError
+from .backend import BackendUnavailable as BackendUnavailableADT
 
 class InvalidArchiveResponse(Exception):
     pass
 
-class BackendUnavailable(Exception):
-    pass
-
 def error_text(error):
-    if isinstance(error, BackendUnavailable):
+    if isinstance(error, BackendUnavailableADT):
         return "Archive service unavailable. Restart Webber and try again."
     if isinstance(error, InvalidArchiveResponse):
         return "Unexpected archive response. Check your archive list before retrying."

@@ -4,14 +4,27 @@ Backend Lifecycle Management Code
 This file contains code to manage a running instance of the Webber backend.
 """
 
-from typing import Callable, NamedTuple, ContextManager, Literal, Optional
+from typing import (
+    Callable,
+    NamedTuple,
+    ContextManager,
+    Literal,
+    Optional,
+    AsyncContextManager,
+)
 from types import TracebackType
 from enum import Enum, auto
+import asyncio
+import atexit
+import httpx
 import os
 import logging
+import socket
 import sys
 import signal
 import subprocess
+import threading
+import time
 from subprocess import Popen
 from threading import Thread, Lock, local
 
@@ -50,6 +63,19 @@ class ExecFailed(NamedTuple):
 
 
 type ExitStatus = NotStarted | Exited | Signaled | ExecFailed
+
+
+class Ready(NamedTuple):
+    """Indicates the backend is ready and healthy."""
+
+    backend: "WebberBackend"
+
+
+class BackendUnavailable(NamedTuple):
+    """Indicates the backend could not be reached or failed health check."""
+
+
+type WaitResult = Ready | BackendUnavailable
 
 
 # Function to be called on backend state change.
@@ -180,18 +206,22 @@ class ProtectedProperty[T, K]:
             delattr(instance, self.real_name)
 
 
-class WebberBackend:
+class WebberBackend(AsyncContextManager[WaitResult]):
     """Class to manage starting and restarting the Webber backend."""
 
     AUTO_RESTART_LIMIT = 5
 
-    def _default_address(self) -> str:
-        if os.name == "nt":
-            return "127.0.0.1:3000"
-        else:
-            return "unix:///tmp/webber.sock"
+    @staticmethod
+    def _random_port():
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            return probe.getsockname()[1]
 
-    def __init__(self):
+    @staticmethod
+    def _default_address() -> str:
+        return f"127.0.0.1:{WebberBackend._random_port()}"
+
+    def __init__(self, auto_restart: bool = True):
         """Construct a Webber backend instance."""
         self._lock = ReadersWriterLock()
         self._thread: Thread | None = None
@@ -201,12 +231,15 @@ class WebberBackend:
 
         self._state_change_hook: list[StateChangeFunction] = []
 
-        self.auto_restart = True
+        self.auto_restart = auto_restart
         self._auto_restart_count = 0
         self._did_manual_stop = False
 
-        self._address = self._default_address()
+        self._address = WebberBackend._default_address()
         self._production = True
+
+        self._stopped = False
+        self._stop_lock = threading.Lock()
 
     address = ProtectedProperty[str, "WebberBackend"]("_lock")
     production = ProtectedProperty[str, "WebberBackend"]("_lock")
@@ -221,8 +254,41 @@ class WebberBackend:
         "_lock", read_only=True
     )
 
+    @property
+    def base_url(self) -> str:
+        """Return the base URL for the backend."""
+        return "http://" + self.address
+
+    async def wait_ready(self) -> WaitResult:
+        """Wait until the backend is ready and healthy."""
+        return await asyncio.to_thread(self._wait_ready)
+
+    def _wait_ready(self) -> WaitResult:
+        """Synchronous implementation of wait_ready."""
+        deadline = time.monotonic() + 12
+        with httpx.Client(timeout=1, trust_env=False) as client:
+            while time.monotonic() < deadline:
+                if self._stopped or self.state in (
+                    State.STOPPED,
+                    State.FAILED,
+                ):
+                    return BackendUnavailable()
+                try:
+                    response = client.get(self.base_url + "/health")
+                    if (
+                        response.status_code == 200
+                        and response.json().get("status") == "ok"
+                    ):
+                        return Ready(self)
+                except (httpx.RequestError, ValueError):
+                    pass
+                time.sleep(0.1)
+        return BackendUnavailable()
+
     def build_arguments(self) -> list[str]:
-        """Build backend launch arguments; subclasses may extend the returned list."""
+        """Build backend launch arguments; subclasses may extend the returned
+        list.
+        """
         ppid = os.getpid()
         out: list[str] = [
             sys.executable,
@@ -250,6 +316,7 @@ class WebberBackend:
             flags |= getattr(subprocess, "CREATE_NEW_PROCESS_GROUP")
 
         try:
+            self._stopped = False
             self._state = State.RUNNING
             self._proc = Popen(
                 self.build_arguments(),
@@ -325,10 +392,17 @@ class WebberBackend:
             self._thread.join(timeout)
 
     def stop(self):
-        """Stop the backend.
+        """Stop the backend gracefully.
 
-        This uses SIGTERM on POSIX.
+        Sends SIGTERM (or CTRL_BREAK_EVENT on Windows) and waits for the
+        process to exit.
+        This method is idempotent: safe to call multiple times.
         """
+        with self._stop_lock:
+            if self._stopped:
+                return
+            self._stopped = True
+
         if not self.running:
             return
         with self._lock.write():
@@ -339,6 +413,46 @@ class WebberBackend:
 
         assert self._proc is not None
         self._proc.send_signal(signum)
+        self.join(timeout=2)
+
+    def shutdown(self):
+        """Stop the backend, waiting for graceful shutdown and escalating to
+        kill if needed.
+
+        Sends SIGTERM, waits up to 2 seconds, then escalates to SIGKILL if
+        needed.
+        This method is idempotent: safe to call multiple times.
+        """
+        self.stop()
+
+        if self.running:
+            self.join(timeout=2)
+            self.kill()
+
+    async def astart(self) -> WaitResult:
+        """Start the backend."""
+        self.start()
+        return await self.wait_ready()
+
+    async def aclose(self):
+        """Stop the backend in a background task."""
+        await asyncio.to_thread(self.shutdown)
+
+    async def __aenter__(self) -> WaitResult:
+        """Async context manager entry - starts the backend and waits for
+        readiness.
+        """
+        return await self.astart()
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> Literal[False]:
+        """Async context manager exit - stops the backend."""
+        await self.aclose()
+        return False
 
     def kill(self):
         """Forcibly terminate the backend.

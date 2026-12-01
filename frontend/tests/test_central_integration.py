@@ -1,4 +1,5 @@
 """The central shell owns GUI state; coroutines use QtAsyncio and blocking I/O stays off the GUI."""
+
 import asyncio
 from datetime import datetime, timezone
 from threading import Event, get_ident
@@ -8,7 +9,11 @@ from PySide6.QtCore import QSettings, QTimer
 from PySide6.QtWidgets import QApplication
 
 from frontend.src import main_window
-from frontend.src.archive_list.service import MockSnapshotService, Snapshot
+from frontend.src.archive_service import (
+    MockArchiveService,
+    Snapshot,
+    ArchiveDocument,
+)
 from types import SimpleNamespace as CreatedSnapshot
 from frontend.src.api import BadRequestError
 from .test_main_window import ViewerDouble
@@ -16,7 +21,9 @@ from .async_support import until
 
 
 def test_stopped_backend_message_gives_a_recovery_action():
-    from frontend.src.integration_errors import BackendUnavailable, error_text
+    from frontend.src.integration_errors import error_text
+    from frontend.src.backend import BackendUnavailable
+
     assert "Restart Webber" in error_text(BackendUnavailable())
 
 
@@ -25,8 +32,10 @@ def windows(monkeypatch, tmp_path):
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(main_window, "ArchiveViewer", ViewerDouble)
     created = []
+
     def make(service, *, create_snapshot=None, cancel_archive=None, **kwargs):
         if create_snapshot is not None:
+
             async def unavailable():
                 return False
 
@@ -37,11 +46,19 @@ def windows(monkeypatch, tmp_path):
                 )
 
             service.start_archive = start_archive
-        window = main_window.MainWindow(service, debounce_ms=10,
-            settings=QSettings(str(tmp_path / f"{len(created)}.ini"), QSettings.Format.IniFormat), **kwargs)
+        window = main_window.MainWindow(
+            service,
+            debounce_ms=10,
+            settings=QSettings(
+                str(tmp_path / f"{len(created)}.ini"),
+                QSettings.Format.IniFormat,
+            ),
+            **kwargs,
+        )
         created.append(window)
         window.show()
         return window
+
     yield app, make
     for window in created:
         window.close()
@@ -50,15 +67,19 @@ def windows(monkeypatch, tmp_path):
 
 def test_capture_error_keeps_input_and_retry_refreshes_real_service(windows):
     app, make = windows
-    service = MockSnapshotService([])
+    service = MockArchiveService([])
     calls = []
+
     async def create(url):
         calls.append((url, get_ident()))
         await asyncio.sleep(0.03)
         if url == "ucsc.edu":
             raise BadRequestError('{"message":"Include https:// in the URL"}')
-        service._snapshots = (Snapshot("saved", url, datetime.now(timezone.utc)),)
+        service._snapshots = (
+            Snapshot("saved", url, datetime.now(timezone.utc)),
+        )
         return CreatedSnapshot(id="saved")
+
     window = make(service, create_snapshot=create)
     until(app, lambda: window._search_request is None)
     window.ui.urlInput.setText("ucsc.edu")
@@ -73,18 +94,22 @@ def test_capture_error_keeps_input_and_retry_refreshes_real_service(windows):
     until(app, lambda: window.ui.snapshotList.count() == 1)
     assert "Page saved" in window.ui.captureStatus.text()
     assert not window.ui.captureButton.isEnabled()
-    assert all(thread == get_ident() for _, thread in calls)  # coroutines resume on the GUI loop
+    assert all(
+        thread == get_ident() for _, thread in calls
+    )  # coroutines resume on the GUI loop
 
 
 def test_stale_search_cannot_replace_newer_query_and_keeps_gui_alive(windows):
     app, make = windows
     started, release = Event(), Event()
-    class SlowService(MockSnapshotService):
-        def search_snapshots(self, query):
+
+    class SlowService(MockArchiveService):
+        async def search_snapshots(self, query):
             if query == "old":
                 started.set()
                 assert release.wait(3)
-            return super().search_snapshots(query)
+            return await super().search_snapshots(query)
+
     window = make(SlowService())
     until(app, lambda: window._search_request is None)
     window.ui.searchInput.setText("old")
@@ -97,7 +122,11 @@ def test_stale_search_cannot_replace_newer_query_and_keeps_gui_alive(windows):
         until(app, lambda: len(ticks) > 3)
         window.ui.searchInput.clear()
         release.set()
-        until(app, lambda: window.ui.snapshotList.count() == 4 and window._search_request is None)
+        until(
+            app,
+            lambda: window.ui.snapshotList.count() == 4
+            and window._search_request is None,
+        )
         assert not window.retry_search_button.isVisible()
     finally:
         release.set()
@@ -105,19 +134,20 @@ def test_stale_search_cannot_replace_newer_query_and_keeps_gui_alive(windows):
 
 
 def test_closing_a_loading_tab_discards_its_late_document(windows):
-    from frontend.src.archive_document import ArchiveDocument
     app, make = windows
-    started, release = Event(), Event()
-    class SlowDocumentService(MockSnapshotService):
-        def load_archive(self, snapshot):
+    started, release = asyncio.Event(), asyncio.Event()
+
+    class SlowDocumentService(MockArchiveService):
+        async def load_archive(self, snapshot):
             started.set()
-            assert release.wait(3)
+            await release.wait()
             return ArchiveDocument("late", local_path=snapshot.local_path)
+
     window = make(SlowDocumentService())
     until(app, lambda: window._search_request is None)
     window.ui.snapshotList.setCurrentRow(0)
     try:
-        until(app, started.is_set)
+        until(app, lambda: started.is_set())
         window.close_tab(0)
         release.set()
         until(app, lambda: not window._tasks)
@@ -131,10 +161,14 @@ def test_closing_a_loading_tab_discards_its_late_document(windows):
 @pytest.mark.parametrize("result", [{}, {"id": ""}, {"id": None}])
 def test_capture_does_not_report_success_without_an_id(windows, result):
     from frontend.src.integration_errors import InvalidArchiveResponse
+
     app, make = windows
+
     async def create(url):
         return result
-    window = make(MockSnapshotService([]), create_snapshot=create)
+
+    service = MockArchiveService([])
+    window = make(service, create_snapshot=create)
     until(app, lambda: window._search_request is None)
     window.ui.urlInput.setText("https://example.org/")
     window.request_capture()
@@ -147,12 +181,15 @@ def test_capture_does_not_report_success_without_an_id(windows, result):
 
 def test_search_error_allows_an_explicit_retry(windows):
     app, make = windows
-    class Service(MockSnapshotService):
+
+    class Service(MockArchiveService):
         failing = True
-        def search_snapshots(self, query):
+
+        async def search_snapshots(self, query):
             if self.failing:
                 raise OSError("unavailable")
-            return super().search_snapshots(query)
+            return await super().search_snapshots(query)
+
     service = Service()
     window = make(service)
     until(app, lambda: window._search_request is None)
@@ -166,7 +203,7 @@ def test_search_error_allows_an_explicit_retry(windows):
 
 def test_4_6_1_options_defaults_and_window_lifetime(windows):
     app, make = windows
-    window = make(MockSnapshotService([]))
+    window = make(MockArchiveService([]))
     ui = window.ui
     ui.savePageButton.click()
     assert not ui.captureOptionsPanel.isVisible()
@@ -191,14 +228,16 @@ def test_4_6_1_options_defaults_and_window_lifetime(windows):
     ui.savePageButton.click()
     assert ui.captureOptionsPanel.isVisible()
     assert ui.crawlDepthInput.value() == 3
-    fresh = make(MockSnapshotService([]))
+    fresh = make(MockArchiveService([]))
     until(app, lambda: fresh._search_request is None)
     assert not fresh.ui.captureOptionsButton.isChecked()
     assert not fresh.ui.crawlEnabledCheck.isChecked()
     assert fresh.ui.crawlDepthInput.value() == 1
 
 
-def test_4_6_1_capture_options_survive_failure_and_allow_same_url_resave(windows):
+def test_4_6_1_capture_options_survive_failure_and_allow_same_url_resave(
+    windows,
+):
     app, make = windows
     release = asyncio.Event()
     calls = []
@@ -210,7 +249,8 @@ def test_4_6_1_capture_options_survive_failure_and_allow_same_url_resave(windows
             raise BadRequestError('{"message":"Capture failed"}')
         return "saved"
 
-    window = make(MockSnapshotService([]), create_snapshot=create)
+    service = MockArchiveService([])
+    window = make(service, create_snapshot=create)
     ui = window.ui
     ui.savePageButton.click()
     ui.captureOptionsButton.click()
@@ -223,9 +263,16 @@ def test_4_6_1_capture_options_survive_failure_and_allow_same_url_resave(windows
     assert not ui.crawlEnabledCheck.isEnabled()
     assert not ui.crawlDepthInput.isEnabled()
     assert not ui.crawlSameDomainCheck.isEnabled()
-    assert calls == [("https://example.org/", {
-        "enable": True, "depth": 2, "top_level_only": False,
-    })]
+    assert calls == [
+        (
+            "https://example.org/",
+            {
+                "enable": True,
+                "depth": 2,
+                "top_level_only": False,
+            },
+        )
+    ]
     release.set()
     until(app, lambda: window._capture_request is None)
     assert ui.captureButton.isEnabled()
@@ -254,6 +301,7 @@ def test_4_6_2_capture_that_finishes_before_cancel_still_shows_saved(windows):
     capture_started = asyncio.Event()
     cancel_started = asyncio.Event()
     release_cancel = asyncio.Event()
+
     async def create(url):
         capture_started.set()
         await cancel_started.wait()
@@ -264,7 +312,9 @@ def test_4_6_2_capture_that_finishes_before_cancel_still_shows_saved(windows):
         await release_cancel.wait()
         return False
 
-    window = make(MockSnapshotService([]), create_snapshot=create, cancel_archive=cancel)
+    window = make(
+        MockArchiveService([]), create_snapshot=create, cancel_archive=cancel
+    )
     window.ui.savePageButton.setChecked(True)
     window.ui.urlInput.setText("https://example.org/")
     window.request_capture()
@@ -278,4 +328,6 @@ def test_4_6_2_capture_that_finishes_before_cancel_still_shows_saved(windows):
     finally:
         release_cancel.set()
     until(app, lambda: not window._tasks)
-    assert window.ui.captureStatus.text() == "Page saved. Snapshot: saved-first"
+    assert (
+        window.ui.captureStatus.text() == "Page saved. Snapshot: saved-first"
+    )

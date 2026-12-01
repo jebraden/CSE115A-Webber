@@ -256,6 +256,7 @@ class GetSnapshotResponse(StrictNamedTuple):
     # IDs of files in this snapshot
     files: list[str]
 
+
 # /snapshots/export
 class ExportArchiveResponse(StrictNamedTuple):
     # What the recieved file should be named
@@ -393,6 +394,20 @@ class StatisticsLimitsResponse(StrictNamedTuple):
     last_snapshot: Timespec | None
 
 
+class BookmarkInfoResponse(StrictNamedTuple):
+    # echo back BOOKMARK_ID
+    id: str
+
+    # the bookmark's name
+    name: str
+
+    # the ID of the snapshot the bookmark points to
+    snapshot_id: str | None = None
+
+    # the ID of the file the bookmark points to
+    file_id: str | None = None
+
+
 ###########
 # The API #
 ###########
@@ -477,7 +492,10 @@ class WebberAPI:
         if job_id is not None:
             payload["job_id"] = job_id
         resp = await self._request(
-            "POST", "/snapshots/create", ContentType.JSON, payload,
+            "POST",
+            "/snapshots/create",
+            ContentType.JSON,
+            payload,
         )
         body = self._body_json(resp, 201)
         try:
@@ -491,7 +509,9 @@ class WebberAPI:
     async def cancel_archive(self, job_id: str) -> bool:
         safe_id = urllib.parse.quote(job_id, safe="")
         resp = await self._request(
-            "POST", f"/snapshots/jobs/{safe_id}/cancel", ContentType.EMPTY,
+            "POST",
+            f"/snapshots/jobs/{safe_id}/cancel",
+            ContentType.EMPTY,
         )
         if resp.status_code == 404:
             return False
@@ -735,20 +755,173 @@ class WebberAPI:
         except Exception as e:
             raise BadResponseError(resp.text) from e
 
+    async def create_bookmark(
+        self,
+        name: str,
+        *,
+        file_id: Optional[str] = None,
+        snapshot_id: Optional[str] = None,
+    ) -> str:
+        """Make a request to the `/bookmarks/create` endpoint.
 
-    def _parse_filename(self, content_disposition: str) -> str | None: # just saw you can do that
+        Note that exactly one of file_id or snapshot_id must be provided (this
+        is enforced by the backend server).
+
+        Arguments:
+        name -- the name of the bookmark
+        file_id -- the ID of the file this bookmark points to
+        snapshot_id -- the ID of the snapshot this bookmark points to
+
+        Returns: the ID of the newly created bookmark
+        """
+        resp = await self._request(
+            "POST",
+            "/bookmarks/create",
+            ContentType.JSON,
+            self._remove_none_values(
+                {
+                    "name": name,
+                    "file_id": file_id,
+                    "snapshot_id": snapshot_id,
+                }
+            ),
+        )
+        body = self._body_json(resp, 201)
+        try:
+            id = body["id"]
+            if not isinstance(id, str):
+                raise TypeError('"id" must be a string')
+            return id
+        except Exception as e:
+            raise BadResponseError(body) from e
+
+    async def search_bookmarks(
+        self,
+        *,
+        bookmark_id: Optional[str] = None,
+        name: Optional[str] = None,
+        snapshot_id: Optional[str] = None,
+        file_id: Optional[str] = None,
+    ) -> list[str]:
+        """Make a request to the `/search/bookmarks` endpoint.
+
+        Arguments:
+        bookmark_id -- the ID of the bookmark
+        name -- regexp name to match for the bookmark
+        snapshot_id - snapshot ID the bookmark points to
+        file_id -- file ID the bookmark points to
+
+        Return: a list of matching bookmark IDs
+        """
+        resp = await self._request(
+            "QUERY",
+            "/search/bookmarks",
+            ContentType.JSON,
+            self._remove_none_values(
+                {
+                    "id": bookmark_id,
+                    "name": name,
+                    "snapshot_id": snapshot_id,
+                    "file_id": file_id,
+                }
+            ),
+        )
+        body = self._body_json(resp, 200)
+        if not parameterized_isinstance(body, list[str]):
+            raise BadResponseError(body) from TypeError(
+                "response must be a list of strings"
+            )
+        return body
+
+    async def delete_bookmark(self, bookmark_id: str):
+        """Delete the bookmark named by BOOKMARK_ID.
+
+        Arguments:
+        bookmark_id -- the ID of the bookmark to delete
+        """
+        safe_id = urllib.parse.quote(bookmark_id, safe="")
+        resp = await self._request(
+            "DELETE", "/bookmarks/" + safe_id, ContentType.EMPTY
+        )
+        self._check_status_code(resp, 202)
+
+    async def get_bookmark_info(
+        self, bookmark_id: str
+    ) -> BookmarkInfoResponse:
+        """Get information about a bookmark.
+
+        Arguments:
+        bookmark_id -- the ID of the bookmark to query
+
+        Returns: information about the bookmark
+        """
+        safe_id = urllib.parse.quote(bookmark_id, safe="")
+        resp = await self._request(
+            "GET", "/bookmarks/" + safe_id, ContentType.EMPTY
+        )
+        body = self._body_json(resp, 200)
+        try:
+            return BookmarkInfoResponse(**body)
+        except Exception as e:
+            raise BadResponseError(body) from e
+
+    async def update_bookmark(
+        self,
+        bookmark_id: str,
+        *,
+        name: Optional[str] = None,
+        snapshot_id: Optional[str] = None,
+        file_id: Optional[str] = None,
+    ) -> BookmarkInfoResponse:
+        """Edit a bookmark.
+
+        Only provided (not None) fields will be updates. Other fields are not
+        changed. The API enforces that only one of snapshot_id or file_id may
+        be passed.
+
+        Arguments:
+        bookmark_id -- the ID of the bookmark to update
+        name -- the new name of the bookmark
+        snapshot_id -- the new snapshot the bookmark should point at
+        file_id -- the new file the bookmark should point at
+
+        Returns: the updated bookmark information
+        """
+        safe_id = urllib.parse.quote(bookmark_id, safe="")
+        resp = await self._request(
+            "POST",
+            "/bookmarks/" + safe_id,
+            ContentType.JSON,
+            self._remove_none_values(
+                {"name": name, "snapshot_id": snapshot_id, "file_id": file_id}
+            ),
+        )
+        body = self._body_json(resp, 200)
+        try:
+            return BookmarkInfoResponse(**body)
+        except Exception as e:
+            raise BadResponseError(body) from e
+
+    def _parse_filename(
+        self, content_disposition: str
+    ) -> str | None:  # just saw you can do that
         match = re.search(EXPORT_FILENAME_PATTERN, content_disposition)
 
-        if not match: 
+        if not match:
             return None
         return match.group(1)
 
-    async def export_archive(self, export_options="ALL") -> ExportArchiveResponse:
-        """ Make a request to the /snapshots/archive endpoint
-        Arguments: 
-        -- export_options: either 'ALL' or a snapshot ID. Determines what snapshots will be in our returned export. 'ALL' also includes a DB backup.
-        
-        Returns: ExportArchiveResponse consisting of the filename and bytes in the response
+    async def export_archive(
+        self, export_options="ALL"
+    ) -> ExportArchiveResponse:
+        """Make a request to the /snapshots/archive endpoint
+        Arguments:
+        -- export_options: either 'ALL' or a snapshot ID. Determines what
+           snapshots will be in our returned export. 'ALL' also includes a DB
+           backup.
+
+        Returns: ExportArchiveResponse consisting of the filename and bytes in
+                 the response
         """
         resp = await self._request(
             "POST",
@@ -764,15 +937,8 @@ class WebberAPI:
         file_dat = resp.content
 
         if not isinstance(name, str) or not isinstance(file_dat, bytes):
-            raise BadResponseError("Did not recieve filename and/or file data in response!")
+            raise BadResponseError(
+                "Did not recieve filename and/or file data in response!"
+            )
 
-
-
-        return ExportArchiveResponse(
-            filename=name,
-            file_dat=file_dat
-        )
-
-
-
-
+        return ExportArchiveResponse(filename=name, file_dat=file_dat)

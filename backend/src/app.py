@@ -107,8 +107,7 @@ def create_app(
                 constructed_name,
             )
             response.call_on_close(tmp_archive.close)
-        return response, 200 
-
+        return response, 200
 
     @app.route("/snapshots/<string:snapshot_id>", methods=["GET", "DELETE"])
     def snapshot_view(snapshot_id: str):

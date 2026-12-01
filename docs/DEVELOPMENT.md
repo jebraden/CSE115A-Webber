@@ -41,9 +41,7 @@ for live search.
 For task 1.3.2, `snapshot_requested` emits the selected Snapshot. Its optional
 `local_path` can be passed to `ArchiveViewer.open_archive()` once paths are
 provided. Mock entries have no HTML paths; this change does not implement a
-viewer or task 1.2.1's HTML retrieval interface. `favicon_path` is an optional
-local UI asset, not an API field. Icon sources are documented in
-`frontend/src/archive_list/assets/SOURCES.md`.
+viewer or task 1.2.1's HTML retrieval interface.
 
 The archive-list implementation and tests were generated with Codex assistance.
 

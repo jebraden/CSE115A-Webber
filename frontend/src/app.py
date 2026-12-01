@@ -1,48 +1,69 @@
 """Compose the central UI, shared API and owned backend on QtAsyncio."""
+
 import argparse
 import sys
+import asyncio
+import socket
 
 from PySide6.QtWidgets import QApplication
 import PySide6.QtAsyncio as QtAsyncio
 
 from . import __version__
-from .archive_list.service import MockSnapshotService, UI_DEMO_SNAPSHOTS
-from .archive_service import ArchiveService
+from .archive_service import (
+    ArchiveService,
+    MockArchiveService,
+    ArchiveServiceBase,
+    UI_DEMO_SNAPSHOTS,
+)
+from .api import WebberAPI
+from .backend import WebberBackend, Ready, BackendUnavailable
 from .main_window import MainWindow
-from .runtime import BackendRuntime
 
 
 def main(argv=None):
     args = list(sys.argv[1:] if argv is None else argv)
     if args[:1] == ["--"]:
         args.pop(0)
-    parser = argparse.ArgumentParser(description="Webber local webpage archive")
-    parser.add_argument("--demo", action="store_true", help="show bundled sample archives")
+    parser = argparse.ArgumentParser(
+        description="Webber local webpage archive"
+    )
+    parser.add_argument(
+        "--demo", action="store_true", help="show bundled sample archives"
+    )
     parser.add_argument("--backend-url", help="connect to an existing backend")
     options = parser.parse_args(args)
     if options.demo and options.backend_url:
         parser.error("--demo and --backend-url cannot be combined")
+
     app = QApplication([sys.argv[0]])
     app.setApplicationName("Webber")
     app.setApplicationVersion(__version__)
-    runtime = None
+
     window = None
+    backend = None
 
     async def start():
-        nonlocal runtime, window
+        nonlocal window, backend
+        service: ArchiveServiceBase
         if options.demo:
-            service = MockSnapshotService(UI_DEMO_SNAPSHOTS)
+            service = MockArchiveService(UI_DEMO_SNAPSHOTS)
+            window = MainWindow(service)
+        elif options.backend_url:
+            base_url = options.backend_url
+            service = ArchiveService(base_url)
+            window = MainWindow(service)
         else:
-            if options.backend_url:
-                base_url = options.backend_url
-            else:
-                runtime = BackendRuntime()
-                runtime.start()
-                app.aboutToQuit.connect(runtime.stop_async)
-                base_url = runtime.base_url
-            service = ArchiveService(base_url,
-                wait_ready=runtime.wait_ready if runtime else None)
-        window = MainWindow(service, demo=options.demo)
+            backend = WebberBackend(auto_restart=False)
+            match await backend.astart():
+                case Ready(_):
+                    service = ArchiveService(backend.base_url)
+                    window = MainWindow(
+                        service,
+                        demo=options.demo,
+                    )
+                case BackendUnavailable():
+                    app.quit()
+                    raise RuntimeError("Backend unavailable")
         window.show()
 
     try:
@@ -50,6 +71,6 @@ def main(argv=None):
     finally:
         if window is not None:
             window.close()
-        if runtime is not None:
-            runtime.stop_async()
+        if backend is not None:
+            asyncio.run(backend.aclose())
     return 0
