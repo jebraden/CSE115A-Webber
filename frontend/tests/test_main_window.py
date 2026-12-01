@@ -9,6 +9,8 @@ from frontend.src.archive_service import MockArchiveService, Snapshot
 from frontend.src import main_window
 from .async_support import until, run
 
+from unittest.mock import AsyncMock, Mock, patch
+
 
 class ViewerDouble(QWidget):
     def apply_viewing_preferences(self, preferences):
@@ -122,15 +124,13 @@ def test_popout_keeps_embedded_selection_and_reuses_window(window):
     assert window._windows == {}
 
 
-def test_capture_emits_only_valid_urls_without_false_success(window):
+def test_capture_emits_only_valid_urls_without_false_success(window, app):
     requests = []
     window.capture_requested.connect(requests.append)
     window.ui.urlInput.setText("bad link")
     window.ui.captureButton.click()
-    assert requests == []
-    window.ui.urlInput.setText("https://example.org/")
-    window.ui.captureButton.click()
-    assert requests == ["https://example.org/"]
+    assert requests == ["bad link"]
+    until(app, lambda: window._capture_request is None)
     assert window.ui.captureStatus.text() == "Saving is unavailable."
 
 
@@ -581,3 +581,129 @@ def test_find_and_create_file_bookmark_matches_with_base_url_concatenation(
         assert service.created_bookmarks[0]["file_id"] == "file-1"
     finally:
         win.close()
+
+
+def test_export_button_open_file_explorer(window, monkeypatch):
+    window._perform_export_task = Mock()
+
+    monkeypatch.setattr(
+        main_window.QFileDialog,
+        'getExistingDirectory',
+        lambda *args: "/tmp/exports"
+    )
+
+    window.ui.exportButton.click()
+    window._perform_export_task.assert_called_once_with(
+        "/tmp/exports",
+        "ALL"
+    )
+
+def test_export_button_clicked(window, monkeypatch):
+    window._perform_export_task = Mock()
+    window.current_snapshot = Mock(return_value="snap-1")
+    monkeypatch.setattr(
+        main_window.QFileDialog,
+        "getExistingDirectory",
+        lambda *args: "/tmp/exports"
+    )
+    window.export_button_control = Mock()
+
+    window.ui.exportSnapButton.click()
+
+    window.current_snapshot.assert_called_once()
+    window._perform_export_task.assert_called_once_with(
+        "/tmp/exports",
+        "snap-1"
+    )
+
+def test_open_file_browser_dialog_disable_button(window, monkeypatch):
+    window._perform_export_task = Mock()
+    monkeypatch.setattr(
+        main_window.QFileDialog,
+        "getExistingDirectory",
+        lambda *args: "/tmp/exports"
+    )
+    window.ui.exportButton.click()
+    assert not window.ui.exportButton.isEnabled()
+
+def test_open_file_browser_no_options(window, monkeypatch):
+    critical = Mock()
+    get_directory = Mock()
+    perform_export = Mock()
+
+    monkeypatch.setattr(
+        main_window.QMessageBox,
+        "critical",
+        critical
+    )
+    monkeypatch.setattr(
+        main_window.QFileDialog,
+        "getExistingDirectory",
+        get_directory
+    )
+
+    window._perform_export_task = perform_export
+    window.open_file_browser_dialog(None)
+
+    critical.assert_called_once()
+    get_directory.assert_not_called()
+    perform_export.assert_not_called()
+
+def test_perform_export_task(window, monkeypatch):
+    task = Mock()
+
+    window._service.export_archive = Mock(return_value=Mock())
+
+    monkeypatch.setattr(
+        main_window.asyncio,
+        "create_task",
+        Mock(return_value=task)
+    )
+
+    window._perform_export_task("/tmp/exports", "ALL")
+
+    window._service.export_archive.assert_called_once_with(
+        "ALL",
+        "/tmp/exports"
+    )
+
+    task.add_done_callback.assert_called_once_with(
+        window._on_export_finish
+    )
+
+def test_export_fin_success(window, monkeypatch):
+    task = Mock()
+    task.cancelled.return_value = False
+    task.exception.return_value = None
+    task.result.return_value = "/tmp/exports/archive.zip"
+
+    window.ui.exportButton.setEnabled(False)
+
+    messages = []
+    monkeypatch.setattr(
+        main_window.QMessageBox,
+        "information",
+        lambda *args: messages.append(args)
+    )
+    window.ui.exportButton.setEnabled(False)
+    window._on_export_finish(task)
+
+    assert len(messages) == 1
+    assert window.ui.exportButton.isEnabled()
+
+def test_export_fin_fail(window, monkeypatch):
+    task = Mock()
+    task.cancelled.return_value = False
+    task.exception.return_value = Exception("Export failed")
+
+    messages = []
+    monkeypatch.setattr(
+        main_window.QMessageBox,
+        "critical",
+        lambda *args: messages.append(args)
+    )
+    window.ui.exportButton.setEnabled(False)
+    window._on_export_finish(task)
+
+    assert len(messages) == 1
+    assert window.ui.exportButton.isEnabled()

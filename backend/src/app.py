@@ -10,9 +10,10 @@ import re
 
 logger = logging.getLogger(__name__)
 
-from flask import Flask, jsonify, Response, request
+from .archive_job import ArchiveJobs
 from .request_manager import RequestManager
 from .paths import BASE_DIR, DB_PATH
+from flask import Flask, jsonify, Response, request, send_file
 
 
 def _setup_die_with_parent(ppid: int | None):
@@ -67,18 +68,45 @@ def create_app(
     def health():
         return jsonify({"status": "ok"}), 200
 
+    archive_jobs = ArchiveJobs()
+
     @app.route("/snapshots/create", methods=["POST"])
     def create_snapshot():
-        error = None
-        with RequestManager(DB_PATH) as manager:
-            resp = manager.create_snapshot(request)
-        return jsonify(resp[0]), resp[1]
+        with RequestManager(DB_PATH, archive_jobs=archive_jobs) as manager:
+            body, status = manager.create_snapshot(request)
+        return jsonify(body), status
+
+    @app.route("/snapshots/jobs/<string:job_id>/cancel", methods=["POST"])
+    def cancel_archive(job_id):
+        # This endpoint only signals the running job, so it needs no DB connection.
+        manager = RequestManager(DB_PATH, archive_jobs=archive_jobs)
+        body, status = manager.cancel_archive(job_id)
+        return jsonify(body), status
 
     @app.route("/snapshots/delete", methods=["POST"])
     def delete_snapshots():
         with RequestManager(DB_PATH) as manager:
             resp = manager.delete_snapshots(request)
         return jsonify(resp[0]), resp[1]
+
+    @app.route("/snapshots/archive", methods=["POST"])
+    def archive_snapshots():
+        with RequestManager(DB_PATH) as manager:
+            resp = manager.export_archive(request)
+            status = resp[1]
+            if status != 200:
+                return jsonify(resp[0]), status
+            tmp_archive = resp[0]["res"]
+            archived = resp[0]["option"]
+            constructed_name = f"archive_{archived}.zip"
+            response = send_file(
+                tmp_archive,
+                mimetype="application/zip",
+                as_attachment=True,
+                download_name=constructed_name,
+            )
+            response.call_on_close(tmp_archive.close)
+        return response, 200
 
     @app.route("/snapshots/<string:snapshot_id>", methods=["GET", "DELETE"])
     def snapshot_view(snapshot_id: str):

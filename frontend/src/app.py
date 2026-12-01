@@ -45,27 +45,23 @@ def main(argv=None):
     async def start():
         nonlocal window, backend
         if options.demo:
-            window = MainWindow(
-                MockArchiveService(
-                    UI_DEMO_SNAPSHOTS,
-                    DEMO_BOOKMARKS,
-                ),  # type: ignore[arg-type]
-                demo=True,
+            service = MockArchiveService(
+                UI_DEMO_SNAPSHOTS,
+                DEMO_BOOKMARKS,
             )
+            window = MainWindow(service, demo=True)
         elif options.backend_url:
             base_url = options.backend_url
             service = ArchiveService(base_url)
-            window = MainWindow(
-                service, create_snapshot=service.create_snapshot
-            )
+            window = MainWindow(service)
         else:
             backend = WebberBackend(auto_restart=False)
             match await backend.astart():
                 case Ready(_):
                     service = ArchiveService(backend.base_url)
-                    create = service.create_snapshot
                     window = MainWindow(
-                        service, create_snapshot=create, demo=options.demo
+                        service,
+                        demo=options.demo,
                     )
                 case BackendUnavailable():
                     raise RuntimeError("Backend unavailable")

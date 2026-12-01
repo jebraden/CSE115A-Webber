@@ -1,456 +1,45 @@
-"""Archive service adapter for the shared WebberAPI.
+"""Archive service that adapts the WebberAPI to the UI contract.
 
-This module provides the Snapshot dataclass, the ArchiveService that talks to
-the backend, and a MockArchiveService for demo mode and testing.
+Handles network communication with the Webber backend, converting API responses
+into Snapshot and ArchiveDocument objects.
 """
 
 import asyncio
+import os
 import re
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
 from datetime import datetime, timezone
-from pathlib import Path
-from typing import Optional, Sequence
+from typing import Optional
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 import httpx
 
-from .api import APIError, WebberAPI
-from .integration_errors import InvalidArchiveResponse
+from ..api import APIError, WebberAPI
+from ..integration_errors import InvalidArchiveResponse
+from .base import ArchiveServiceBase
+from .models import Snapshot, ArchiveDocument, Bookmark, FileInfo
 
 
-@dataclass(frozen=True)
-class Snapshot:
-    """A snapshot of an archived webpage.
+class ArchiveCapture:
+    """One save request and its matching cancellation request."""
 
-    Attributes:
-        id: Unique identifier for this snapshot
-        url: The URL that was archived
-        archived_at: When the snapshot was taken (timezone-aware)
-        local_path: Optional local HTML file path for offline demo mode
-    """
+    def __init__(self, service, url, crawl, job_id):
+        self._service = service
+        self._url = url
+        self._crawl = crawl
+        self._job_id = job_id
 
-    id: str
-    url: str
-    archived_at: datetime
-    local_path: Optional[Path] = None
-
-
-@dataclass(frozen=True)
-class Bookmark:
-    """A bookmark pointing to a snapshot or file.
-
-    Attributes:
-        id: Unique identifier for this bookmark
-        name: The bookmark's display name
-        snapshot_id: Optional ID of the snapshot this bookmark points to
-        file_id: Optional ID of the file this bookmark points to
-    """
-
-    id: str
-    name: str
-    snapshot_id: Optional[str] = None
-    file_id: Optional[str] = None
-
-
-@dataclass(frozen=True)
-class ArchiveDocument:
-    source: str
-    local_path: Path | None = None
-    url: str | None = None
-
-
-@dataclass(frozen=True)
-class FileInfo:
-    """Metadata about a file in an archive snapshot.
-
-    Attributes:
-        id: Unique file identifier
-        snapshot_id: The parent snapshot this file belongs to
-        url: The file's URL path within the archive
-        filename: Derived filename for display purposes
-    """
-
-    id: str
-    snapshot_id: str
-    url: str
-    filename: str = ""
-
-
-# Locate bundled sample HTML relative to this file
-_DEMO_ROOT = Path(__file__).resolve().parents[2] / "demo"
-
-# Handcrafted demo snapshots for UI development and testing
-DEMO_SNAPSHOTS: tuple[Snapshot, ...] = (
-    Snapshot(
-        "demo-001",
-        "https://www.ucsc.edu/",
-        datetime(2026, 10, 14, 16, 30, tzinfo=timezone.utc),
-    ),
-    Snapshot(
-        "demo-002",
-        "https://docs.python.org/3/",
-        datetime(2026, 10, 15, 9, 15, tzinfo=timezone.utc),
-    ),
-    Snapshot(
-        "demo-003",
-        "https://www.ucsc.edu/",
-        datetime(2026, 10, 16, 10, 0, tzinfo=timezone.utc),
-    ),
-    Snapshot(
-        "demo-004",
-        "https://example.org/articles/web-archives",
-        datetime(2026, 10, 16, 12, 45, tzinfo=timezone.utc),
-        local_path=_DEMO_ROOT / "test2.html",
-    ),
-)
-
-# Extended demo set with local HTML files for the central UI
-UI_DEMO_SNAPSHOTS: tuple[Snapshot, ...] = tuple(
-    Snapshot(
-        s.id,
-        s.url,
-        s.archived_at,
-        s.local_path or _DEMO_ROOT / "samples" / filename,
-    )
-    for s, filename in zip(
-        DEMO_SNAPSHOTS,
-        ("article.html", "reference.html", "gallery.html", "article.html"),
-    )
-) + (
-    Snapshot(
-        "sample-article",
-        "https://garden.example/field-notes",
-        datetime(2026, 10, 30, 19, 30, tzinfo=timezone.utc),
-        local_path=_DEMO_ROOT / "samples/article.html",
-    ),
-    Snapshot(
-        "sample-reference",
-        "https://reference.example/archive-anatomy",
-        datetime(2026, 10, 29, 18, 15, tzinfo=timezone.utc),
-        local_path=_DEMO_ROOT / "samples/reference.html",
-    ),
-    Snapshot(
-        "sample-gallery",
-        "https://gallery.example/small-collections",
-        datetime(2026, 10, 28, 17, 0, tzinfo=timezone.utc),
-        local_path=_DEMO_ROOT / "samples/gallery.html",
-    ),
-    Snapshot(
-        "sample-night",
-        "https://journal.example/after-hours",
-        datetime(2026, 10, 27, 22, 30, tzinfo=timezone.utc),
-        local_path=_DEMO_ROOT / "samples/night.html",
-    ),
-    Snapshot(
-        "sample-minimal",
-        "https://plain.example/test-page",
-        datetime(2026, 10, 26, 16, 0, tzinfo=timezone.utc),
-        local_path=_DEMO_ROOT / "samples/minimal.html",
-    ),
-)
-
-# Demo bookmarks for UI development and testing, referencing DEMO_SNAPSHOTS
-DEMO_BOOKMARKS: tuple[Bookmark, ...] = (
-    Bookmark(
-        id="demo-bm-001",
-        name="UCSC Homepage",
-        snapshot_id="demo-001",
-    ),
-    Bookmark(
-        id="demo-bm-002",
-        name="Python Documentation",
-        snapshot_id="demo-002",
-    ),
-    Bookmark(
-        id="demo-bm-003",
-        name="Web Archives Article",
-        snapshot_id="demo-004",
-    ),
-)
-
-
-class MockArchiveService:
-    """In-memory archive service for demo mode and testing.
-
-    Provides async search_snapshots that filters the in-memory
-    snapshot list by URL substring match (case-insensitive).
-    """
-
-    def __init__(
-        self,
-        snapshots: Optional[Sequence[Snapshot]] = None,
-        bookmarks: Optional[Sequence[Bookmark]] = None,
-        base_url: str = "http://localhost:8080",
-    ):
-        self._snapshots = (
-            tuple(snapshots) if snapshots is not None else DEMO_SNAPSHOTS
-        )
-        self.base_url = base_url.removesuffix("/")
-        self._bookmarks: dict[str, Bookmark] = {}
-        # Populate with initial bookmarks (default to DEMO_BOOKMARKS if None)
-        initial_bookmarks = (
-            tuple(bookmarks) if bookmarks is not None else DEMO_BOOKMARKS
-        )
-        for bookmark in initial_bookmarks:
-            self._bookmarks[bookmark.id] = bookmark
-        self._bookmark_counter = len(self._bookmarks)
-        # File support for navigation tests
-        self._files: dict[str, FileInfo] = {}
-        self._file_contents: dict[str, str] = {}
-        self._file_counter = 0
-
-    async def search_bookmarks(self, query: str) -> list[Bookmark]:
-        """Return bookmarks matching the query, sorted by name.
-
-        Matching is case-insensitive substring search on the name.
-        Blank query returns all bookmarks.
-        """
-        needle = query.strip().casefold()
-        matches = [
-            b for b in self._bookmarks.values() if needle in b.name.casefold()
-        ]
-        return sorted(matches, key=lambda b: b.name.casefold())
-
-    async def create_bookmark(
-        self,
-        name: str,
-        *,
-        snapshot_id: Optional[str] = None,
-        file_id: Optional[str] = None,
-    ) -> str:
-        """Create a new bookmark.
-
-        Args:
-            name: The bookmark's display name
-            snapshot_id: Optional ID of the snapshot to point to
-            file_id: Optional ID of the file to point to
-
-        Returns:
-            The ID of the newly created bookmark
-
-        Raises:
-            ValueError: If neither snapshot_id nor file_id is provided
-        """
-        if snapshot_id is None and file_id is None:
-            raise ValueError("A bookmark must point to a snapshot or file.")
-        self._bookmark_counter += 1
-        bookmark_id = f"bookmark-{self._bookmark_counter:03d}"
-        bookmark = Bookmark(
-            id=bookmark_id,
-            name=name,
-            snapshot_id=snapshot_id,
-            file_id=file_id,
-        )
-        self._bookmarks[bookmark_id] = bookmark
-        return bookmark_id
-
-    async def get_bookmark_info(self, bookmark_id: str) -> Bookmark:
-        """Get information about a specific bookmark.
-
-        Args:
-            bookmark_id: The ID of the bookmark
-
-        Returns:
-            The Bookmark object
-
-        Raises:
-            FileNotFoundError: If the bookmark does not exist
-        """
-        if bookmark_id not in self._bookmarks:
-            raise FileNotFoundError(f"Bookmark not found: {bookmark_id}")
-        return self._bookmarks[bookmark_id]
-
-    async def delete_bookmark(self, bookmark_id: str) -> None:
-        """Delete a bookmark.
-
-        Args:
-            bookmark_id: The ID of the bookmark to delete
-
-        Raises:
-            FileNotFoundError: If the bookmark does not exist
-        """
-        if bookmark_id not in self._bookmarks:
-            raise FileNotFoundError(f"Bookmark not found: {bookmark_id}")
-        del self._bookmarks[bookmark_id]
-
-    async def update_bookmark(
-        self,
-        bookmark_id: str,
-        *,
-        name: Optional[str] = None,
-        snapshot_id: Optional[str] = None,
-        file_id: Optional[str] = None,
-    ) -> Bookmark:
-        """Update a bookmark's fields.
-
-        Args:
-            bookmark_id: The ID of the bookmark to update
-            name: New name (None to keep current)
-            snapshot_id: New snapshot ID (None to keep current)
-            file_id: New file ID (None to keep current)
-
-        Returns:
-            The updated Bookmark object
-
-        Raises:
-            FileNotFoundError: If the bookmark does not exist
-            ValueError: If both snapshot_id and file_id are provided
-        """
-        if bookmark_id not in self._bookmarks:
-            raise FileNotFoundError(f"Bookmark not found: {bookmark_id}")
-        if snapshot_id is not None and file_id is not None:
-            raise ValueError(
-                "A bookmark can only point to a snapshot or file, not both."
-            )
-        bookmark = self._bookmarks[bookmark_id]
-        updated = Bookmark(
-            id=bookmark.id,
-            name=name if name is not None else bookmark.name,
-            snapshot_id=(
-                snapshot_id
-                if snapshot_id is not None
-                else bookmark.snapshot_id
-            ),
-            file_id=file_id if file_id is not None else bookmark.file_id,
-        )
-        self._bookmarks[bookmark_id] = updated
-        return updated
-
-    async def search_snapshots(self, query: str) -> list[Snapshot]:
-        """Return snapshots matching the query, newest first.
-
-        Matching is case-insensitive substring search on the URL.
-        Blank query returns all snapshots.
-        """
-        needle = query.strip().casefold()
-        matches = [s for s in self._snapshots if needle in s.url.casefold()]
-        return sorted(matches, key=lambda s: s.archived_at, reverse=True)
-
-    async def load_archive(self, snapshot: Snapshot) -> ArchiveDocument:
-        """Load archived HTML from the snapshot's local path.
-
-        Args:
-            snapshot: The snapshot to load (must have local_path set)
-
-        Returns:
-            ArchiveDocument with the HTML source and local path
-
-        Raises:
-            FileNotFoundError: If snapshot.local_path is None or file doesn't exist
-        """
-        if snapshot.local_path is None:
-            raise FileNotFoundError("This snapshot has no saved HTML file.")
-        path = Path(snapshot.local_path).resolve()
-        source = await asyncio.to_thread(
-            path.read_text, encoding="utf-8", errors="replace"
-        )
-        return ArchiveDocument(source, local_path=path)
-
-    async def get_snapshot_by_id(self, snapshot_id: str) -> Snapshot:
-        """Get a snapshot by its ID.
-
-        Args:
-            snapshot_id: The ID of the snapshot
-
-        Returns:
-            The Snapshot object
-
-        Raises:
-            FileNotFoundError: If the snapshot does not exist
-        """
-        for snapshot in self._snapshots:
-            if snapshot.id == snapshot_id:
-                return snapshot
-        raise FileNotFoundError(f"Snapshot not found: {snapshot_id}")
-
-    def add_file(
-        self,
-        snapshot_id: str,
-        url: str,
-        content: str,
-        *,
-        filename: Optional[str] = None,
-    ) -> str:
-        """Add a file to the mock service for testing.
-
-        Args:
-            snapshot_id: The parent snapshot ID
-            url: The file URL path
-            content: The file content
-            filename: Optional filename (derived from URL if not provided)
-
-        Returns:
-            The file ID
-        """
-        self._file_counter += 1
-        file_id = f"file-{self._file_counter:03d}"
-        if filename is None:
-            filename = url.rstrip("/").rsplit("/", 1)[-1] or file_id
-        info = FileInfo(
-            id=file_id,
-            snapshot_id=snapshot_id,
-            url=url,
-            filename=filename,
-        )
-        self._files[file_id] = info
-        self._file_contents[file_id] = content
-        return file_id
-
-    async def get_file_info(self, file_id: str) -> FileInfo:
-        """Get information about a specific file.
-
-        Args:
-            file_id: The ID of the file
-
-        Returns:
-            FileInfo with metadata including parent snapshot ID
-
-        Raises:
-            FileNotFoundError: If the file does not exist
-        """
-        if file_id not in self._files:
-            raise FileNotFoundError(f"File not found: {file_id}")
-        return self._files[file_id]
-
-    async def load_file(self, file_id: str) -> ArchiveDocument:
-        """Load the content of a specific file.
-
-        Args:
-            file_id: The ID of the file to load
-
-        Returns:
-            ArchiveDocument with the file content
-
-        Raises:
-            FileNotFoundError: If the file does not exist
-        """
-        if file_id not in self._files:
-            raise FileNotFoundError(f"File not found: {file_id}")
-        content = self._file_contents[file_id]
-        info = self._files[file_id]
-        return ArchiveDocument(
-            content,
-            url=info.url,
+    async def result(self):
+        return await self._service.create_snapshot(
+            self._url, crawl=self._crawl, job_id=self._job_id
         )
 
-    async def list_files(self, snapshot_id: str) -> list[FileInfo]:
-        """List all files in a snapshot.
-
-        Args:
-            snapshot_id: The ID of the snapshot
-
-        Returns:
-            List of FileInfo objects
-        """
-        return [
-            info
-            for info in self._files.values()
-            if info.snapshot_id == snapshot_id
-        ]
+    async def cancel(self):
+        return await self._service.cancel_archive(self._job_id)
 
 
-class ArchiveService:
+class ArchiveService(ArchiveServiceBase):
     """Archive service that adapts the WebberAPI to the UI contract.
 
     Handles network communication with the Webber backend, converting API
@@ -486,7 +75,7 @@ class ArchiveService:
         if self.wait_ready is not None:
             await self.wait_ready()
 
-    async def _network(self, method, *args):
+    async def _network(self, method, *args, read_timeout=150):
         await self._ready()
 
         # QtAsyncio implements task/executor APIs, not socket transports.
@@ -496,7 +85,7 @@ class ArchiveService:
             async def run():
                 api = self.api_factory(
                     self.base_url,
-                    timeout=httpx.Timeout(150, connect=5),
+                    timeout=httpx.Timeout(150, connect=5, read=read_timeout),
                     trust_env=False,
                 )
                 try:
@@ -527,7 +116,7 @@ class ArchiveService:
         return await self._network("_search_snapshots", query)
 
     async def create_snapshot(
-        self, url: str, *, crawl: Optional[dict[str, bool | int]] = None
+        self, url: str, *, crawl: Optional[dict[str, bool | int]] = None, job_id: str = None
     ) -> str:
         """Create a new archive snapshot of the given URL.
 
@@ -537,6 +126,7 @@ class ArchiveService:
                    - enable: bool (default False)
                    - depth: int (max crawl depth)
                    - top_level_only: bool (only crawl same domain)
+            job_id: Optional job ID for cancellation support
 
         Returns:
             The ID of the newly created snapshot
@@ -544,7 +134,10 @@ class ArchiveService:
         Raises:
             APIError: On HTTP errors from the backend
         """
-        return await self._network("_create_snapshot", url, crawl)
+        return await self._network(
+            "_create_snapshot", url, crawl, job_id,
+            read_timeout=None if job_id is not None else 150,
+        )
 
     async def search_bookmarks(self, query: str) -> list[Bookmark]:
         """Search for bookmarks matching the query.
@@ -720,6 +313,41 @@ class ArchiveService:
         """
         return await self._network("_list_files", snapshot_id)
 
+    def start_archive(self, url: str, *, crawl: Optional[dict[str, bool | int]] = None):
+        """Start a new archive capture, returning an ArchiveCapture object.
+
+        Args:
+            url: The URL to archive
+            crawl: Optional crawl configuration
+
+        Returns:
+            ArchiveCapture object that can be cancelled
+        """
+        return ArchiveCapture(self, url, crawl, str(uuid4()))
+
+    async def cancel_archive(self, job_id: str) -> bool:
+        """Cancel an active archive job.
+
+        Args:
+            job_id: The job ID to cancel
+
+        Returns:
+            True if cancellation was successful, False if job not found
+        """
+        return await self._network("_cancel_archive", job_id)
+
+    async def export_archive(self, options: str, destination: str) -> str:
+        """Export archive(s) to the specified destination.
+
+        Args:
+            options: 'ALL' for all snapshots, or a specific snapshot ID
+            destination: Directory to export to
+
+        Returns:
+            Path to the exported file
+        """
+        return await self._network("_export_archive", options, destination)
+
     async def _search_snapshots(self, api, query: str) -> list[Snapshot]:
         """Internal method: search snapshots using the provided API client."""
         # The UI promises literal, case-insensitive substrings. The backend
@@ -759,10 +387,12 @@ class ArchiveService:
         )
 
     async def _create_snapshot(
-        self, api, url: str, crawl: Optional[dict] = None
+        self, api, url: str, crawl: Optional[dict] = None, job_id: str = None
     ) -> str:
         """Internal method: create snapshot using the provided API client."""
-        return await api.create_snapshot(url, "GET", crawl=crawl)
+        if job_id is None:
+            return await api.create_snapshot(url, "GET", crawl=crawl)
+        return await api.create_snapshot(url, "GET", crawl=crawl, job_id=job_id)
 
     async def _search_bookmarks(self, api, query: str) -> list[Bookmark]:
         """Internal method: search bookmarks using the provided API client."""
@@ -950,12 +580,12 @@ class ArchiveService:
         """Internal method: list all files in a snapshot."""
         info = await api.get_snapshot_info(snapshot_id)
         file_ids = info.files
-        
+
         # Fetch file info for all files in parallel
         file_infos = await asyncio.gather(
             *(api.get_file_info(file_id) for file_id in file_ids)
         )
-        
+
         return [
             FileInfo(
                 id=info.id,
@@ -965,3 +595,26 @@ class ArchiveService:
             )
             for info in file_infos
         ]
+
+    async def _cancel_archive(self, api, job_id: str) -> bool:
+        """Internal method: cancel archive job.
+
+        Retry only 404 (a job ID that is not active yet). A quick Cancel
+        can reach the backend before the save has registered the job.
+        """
+        async with asyncio.timeout(5):
+            for _ in range(10):
+                if await api.cancel_archive(job_id):
+                    return True
+                await asyncio.sleep(0.1)
+        return False
+
+    async def _export_archive(self, api, options: str, destination: str) -> str:
+        """Internal method: export archive using the provided API client."""
+        res = await api.export_archive(options)
+        filename = res.filename
+        destination = os.path.join(destination, filename)
+
+        with open(destination, "wb") as exported_archive:
+            exported_archive.write(res.file_dat)
+        return destination

@@ -14,6 +14,11 @@ import os
 import threading
 import concurrent.futures
 
+import zipfile
+import tempfile
+import io
+
+
 
 @pytest.fixture
 def test_db(tmp_path):
@@ -230,6 +235,7 @@ class MockScraper:
         hyperlink_rules=HyperlinkRules(),
         snapshot_url=None,
         depth=0,
+        defer_commit=False,
     ):
         self.db = db_conn
         self.archive_page = AsyncMock(return_value="snap-1")
@@ -482,8 +488,14 @@ class TestGetFileByUrl:
 class MockRequest:
     def __init__(self):
         self.json_dat = dict()
+        self.data = b"" 
+
+    def get_data(self):
+        return self.data
 
     def get_json(self, silent=False):
+        if not isinstance(self.json_dat, dict):
+            return None
         return self.json_dat
 
 
@@ -964,14 +976,176 @@ class TestGetFileInfo:
             "headers": {"Content-Type": ["text/html"], "X-Factor": ["1000"]},
         }
 
+class TestGenTempArchive:
+    def test_archive_snapshot(self, tmp_path, monkeypatch, manager):
+        path = tmp_path / "snap-1" / "test.html"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"hello")
+
+        manager = RequestManager(test_db)
+        tmp_archive, status = manager._gen_temp_archive("snap-1")
+
+        try:
+            assert status == 200
+
+            with zipfile.ZipFile(tmp_archive) as zip_file:
+                assert zip_file.namelist() == [
+                    "snap-1/test.html"
+                ]
+                assert zip_file.read("snap-1/test.html") == b"hello"
+        finally:
+            tmp_archive.close()
+
+    def test_archive_evil_snapshot(self, tmp_path, monkeypatch, insert_snapshot, manager):
+        _, status = manager._gen_temp_archive("./../escaped")
+        assert status == 400
+
+    def test_archive_no_exist_snapshot(self, tmp_path, monkeypatch, manager):
+        _, status = manager._gen_temp_archive("not-found")
+        assert status == 404
+
+    def test_archive_all(self, tmp_path, monkeypatch, insert_snapshot, manager):
+        snaps = 4
+
+        for i in range(4):
+            path1 = tmp_path / f"snap-{i}" / "somedir" / "test.html"
+            path2 = tmp_path / f"snap-{i}" / "somedir2"/ "test2.html"
+
+            path1.parent.mkdir(parents=True, exist_ok=True)
+            path1.write_bytes(b"hello")
+            path2.parent.mkdir(parents=True, exist_ok=True)
+            path2.write_bytes(b"hello")
+
+        tmp_archive, status = manager._gen_temp_archive("ALL")
+
+        assert status == 200
+
+        with zipfile.ZipFile(tmp_archive) as zip_file:
+            expected = ["archive.db"]
+            for i in range(snaps):
+                expected.append(str(f"snap-{i}/somedir/test.html"))
+                expected.append(str(f"snap-{i}/somedir2/test2.html"))
+
+            assert set(zip_file.namelist()) == set(expected)
+                
+            for i in range(snaps):
+                assert zip_file.read(f"snap-{i}/somedir/test.html") == b"hello"
+
+    def test_archive_snapshot_only_take_specificed(
+            self, tmp_path, monkeypatch, insert_snapshot, manager
+        ):
+
+        snaps = 4
+
+        for i in range(4):
+            path1 = tmp_path / f"snap-{i}" / "somedir" / "test.html"
+            path2 = tmp_path / f"snap-{i}" / "somedir2"/ "test2.html"
+
+            path1.parent.mkdir(parents=True, exist_ok=True)
+            path1.write_bytes(b"hello")
+            path2.parent.mkdir(parents=True, exist_ok=True)
+            path2.write_bytes(b"hello")
+
+        tmp_archive, status = manager._gen_temp_archive("snap-1")
+
+        try:
+            assert status == 200
+            expected = []
+
+            with zipfile.ZipFile(tmp_archive) as zip_file:
+                expected.append(str(f"snap-1/somedir/test.html"))
+                expected.append(str(f"snap-1/somedir2/test2.html"))
+                assert set(zip_file.namelist()) == set(expected)
+        finally:
+            tmp_archive.close()
+
+
+class TestExportArchive:
+
+    def test_falsy_garbage_request(self, tmp_path, monkeypatch, manager):
+        request = MockRequest()
+        request.json_dat = None
+        request.data = b"2312"
+
+        res, status = manager.export_archive(request)
+        assert status == 400
+
+    def test_ALL_default(self, tmp_path, monkeypatch, manager):
+        request = MockRequest()
+        request.json_dat = dict()
+
+        def mock_gen_tmp_archive(to_archive):
+            assert to_archive == "ALL"
+            return (io.BytesIO(b"Fake Archive"), 200)
+
+        monkeypatch.setattr(
+            manager, "_gen_temp_archive", mock_gen_tmp_archive
+        )
+
+        res, status = manager.export_archive(request)
+        assert status == 200
+        assert res["option"] == "ALL"
+
+    def test_200_for_ALL(self, tmp_path, monkeypatch, insert_snapshot, manager): 
+        request = MockRequest()
+        request.json_dat = {
+            "archive": "ALL"
+        }
+
+        def mock_gen_temp_archive(to_archive):
+            assert to_archive == "ALL"
+            return (io.BytesIO(b"Fake Archive"), 200)
+
+        monkeypatch.setattr(
+            manager, "_gen_temp_archive", mock_gen_temp_archive
+        )
+
+        res, status = manager.export_archive(request)
+        assert status == 200
+        assert res["res"].read() == b"Fake Archive"
+        assert res["option"] == "ALL"
+
+    def test_200_for_str_ids(self, tmp_path, monkeypatch, insert_snapshot, manager):
+        request = MockRequest()
+        request.json_dat = {
+            "archive": "snap-1"
+        }
+
+        def mock_gen_temp_archive(to_archive):
+            assert to_archive == "snap-1"
+            return (io.BytesIO(b"Fake Archive"), 200)
+
+        monkeypatch.setattr(
+            manager, "_gen_temp_archive", mock_gen_temp_archive
+        )
+
+        res, status = manager.export_archive(request)
+        assert status == 200
+        assert res["res"].read() == b"Fake Archive"
+        assert res["option"] == "snap-1"
+
+    def test_400_for_non_str_input(self, tmp_path, monkeypatch, insert_snapshot, manager):
+        request = MockRequest()
+        request.json_dat = {
+            "archive": 32
+        }
+
+        def mock_gen_temp_archive(to_archive):
+            return None, 400 
+
+        monkeypatch.setattr(
+            manager, "_gen_temp_archive", mock_gen_temp_archive
+        )
+
+        res, status = manager.export_archive(request)
+        assert status == 400
 
 class TestFlaskRoutes:
-    def setup(self):
+    def setup_method(self):
         self.app = create_app()
         self.client = self.app.test_client()
 
     def test_get_snapshot(self, insert_snapshot):
-        self.setup()
         insert_snapshot(snapshot_id="snap-1")
         resp = self.client.get("/snapshots/snap-1")
 
@@ -981,7 +1155,6 @@ class TestFlaskRoutes:
         assert resp2.status_code == 404
 
     def test_query_snapshot(self, insert_snapshot):
-        self.setup()
         insert_snapshot(snapshot_id="snap-1", start_time=400)
 
         body = {"start_time": {"sec": 300, "nsec": 0}}
@@ -994,7 +1167,6 @@ class TestFlaskRoutes:
         assert resp.get_json()[0] == "snap-1"
 
     def test_delete_snapshot(self, insert_snapshot):
-        self.setup()
         insert_snapshot(snapshot_id="snap-1")
 
         resp = self.client.delete("/snapshots/snap-1")
@@ -1004,7 +1176,6 @@ class TestFlaskRoutes:
         assert resp2.status_code == 404
 
     def test_delete_snapshots(self, insert_snapshot):
-        self.setup()
         insert_snapshot(snapshot_id="snap-1")
         insert_snapshot(snapshot_id="snap-2")
 
@@ -1017,7 +1188,6 @@ class TestFlaskRoutes:
         assert resp.status_code == 404
 
     def test_create_bookmark_route(self, insert_snapshot):
-        self.setup()
         insert_snapshot(snapshot_id="snap-1")
         body = {
             "name": "Test Bookmark",
@@ -1028,7 +1198,6 @@ class TestFlaskRoutes:
         assert "id" in resp.json  # type: ignore[operator]
 
     def test_create_bookmark_route_missing_name(self, insert_snapshot):
-        self.setup()
         insert_snapshot(snapshot_id="snap-1")
         body = {
             "snapshot_id": "snap-1",
@@ -1037,7 +1206,6 @@ class TestFlaskRoutes:
         assert resp.status_code == 400
 
     def test_search_bookmarks_route(self, insert_snapshot):
-        self.setup()
         insert_snapshot(snapshot_id="snap-1")
         # Create a bookmark via the API
         body = {
@@ -1058,7 +1226,6 @@ class TestFlaskRoutes:
         assert resp2.status_code == 200
 
     def test_delete_bookmark_route(self, insert_snapshot):
-        self.setup()
         insert_snapshot(snapshot_id="snap-1")
         # Create a bookmark via the API
         body = {
@@ -1074,12 +1241,52 @@ class TestFlaskRoutes:
         assert resp2.status_code == 202
 
     def test_delete_bookmark_route_not_found(self, insert_snapshot):
-        self.setup()
         insert_snapshot(snapshot_id="snap-1")
         # Try to delete nonexistent
         resp = self.client.delete("/bookmarks/nonexistent")
         assert resp.status_code == 404
 
+    def test_archive_snapsot(self, insert_snapshot, tmp_path, monkeypatch):
+
+        body = {"archive": "snap-1"}
+
+        stream = []
+        def mock_export_archive(self, request):
+            stream.append(io.BytesIO(b"hello"))
+            return {
+                "res": stream[0], 
+                "option": request.get_json(silent=True).get("archive", None),
+            }, 200
+
+        monkeypatch.setattr(
+            RequestManager, "export_archive", mock_export_archive
+        )
+
+
+        resp = self.client.post("snapshots/archive", json=body)
+
+        assert resp.status_code == 200
+        assert "attachment" in resp.headers.get("Content-Disposition")
+        assert "archive_snap-1" in resp.headers.get("Content-Disposition")
+        data = resp.get_data()
+        resp.close()
+        assert data == b"hello"
+        assert stream[0].closed
+
+    def test_archive_snapshot_garbage_body(self, test_db):
+
+        body = b"1234"
+        resp = self.client.post("snapshots/archive", data=body)
+
+        assert resp.status_code == 400
+
+    def test_archive_snapshot_non_200(self, insert_snapshot, test_db):
+
+        body = {"archive": 34}
+
+        resp = self.client.post("snapshots/archive", json=body)
+
+        assert resp.status_code == 400
 
 class Task_4_5_1_TestCreateBookmark:
     def test_create_snapshot_bookmark(self, manager, insert_snapshot):

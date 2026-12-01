@@ -18,38 +18,33 @@ import time
 
 
 class TestDataPath:
-    def setup(self):
+    def setup_method(self):
         self.scraper = PageScraper()
         self.scraper.snap_id = "test-snapshot"
         self.scraper.origin_host = "example.com"
         self.scraper.base_dir = "/tmp/test-snapshot/example.com"
 
     def test_preserves_url_path(self):
-        self.setup()
         path = self.scraper.data_path("https://example.com/blog/thingy.html")
 
         assert path.endswith("https/example.com/blog/thingy.html")
 
     def test_dir_url_use_indx(self):
-        self.setup()
         path = self.scraper.data_path("https://example.com/blog/")
 
         assert path.endswith("https/example.com/blog/index.html")
 
     def test_http_path(self):
-        self.setup()
         path = self.scraper.data_path("http://example.com/thingy.html")
 
         assert path.endswith("http/example.com/thingy.html")
 
     def test_root_use_indx(self):
-        self.setup()
         path = self.scraper.data_path("https://example.com/")
 
         assert path.endswith("https/example.com/index.html")
 
     def test_query_str_distinct_paths(self):
-        self.setup()
         dark_magician = self.scraper.data_path(
             "https://example.com/card?q=dark_magician"
         )
@@ -58,7 +53,6 @@ class TestDataPath:
         assert dark_magician != kuriboh
 
     def test_query_hash_preserve_ext(self):
-        self.setup()
         path = self.scraper.data_path(
             "https://example.com/cards.html?q=griffoh"
         )
@@ -66,19 +60,16 @@ class TestDataPath:
         assert not "griffoh" in path
 
     def test_url_encoded_chars(self):
-        self.setup()
         path = self.scraper.data_path("https://example.com/my%20page.html")
         assert path.endswith("https/example.com/my%20page.html")
 
     def test_no_dup_ext(self):
-        self.setup()
         path = self.scraper.data_path(
             "https://example.com/styles/celtic_guardian.css"
         )
         assert not path.endswith(".css.css")
 
     def test_add_ext_from_type(self):
-        self.setup()
         path = self.scraper.data_path(
             "https://example.com/styles/blue_eyes_white_dragon",
             resource_type="css",
@@ -86,7 +77,6 @@ class TestDataPath:
         assert path.endswith("blue_eyes_white_dragon.css")
 
     def test_ext_resource_preserve_host(self):
-        self.setup()
         path = self.scraper.data_path(
             "https://fonts.ygo.com/griffoh/font.woff2"
         )
@@ -95,7 +85,6 @@ class TestDataPath:
         assert path.endswith("griffoh/font.woff2")
 
     def test_reject_external_ext_js_keep_same_js(self):
-        self.setup()
         path = self.scraper.data_path("https://komoney.com/money.js")
         assert path is None
 
@@ -106,7 +95,6 @@ class TestDataPath:
         assert path is not None
 
     def test_fragments_no_change_path(self):
-        self.setup()
         f = self.scraper.data_path("https://example.com/page.html#s1")
         s = self.scraper.data_path("https://example.com/page.html#s2")
         assert f == s
@@ -206,7 +194,7 @@ class TestRequestMetadata:
 
 
 class TestHandleResponse:
-    def setup(self):
+    def setup_method(self):
         self.scraper = PageScraper()
         self.scraper.snap_id = "test-snapshot"
         self.origin_host = "example.com"
@@ -248,7 +236,6 @@ class TestHandleResponse:
 
     @pytest.mark.asyncio
     async def test_missing_req_meta_skip_resp(self):
-        self.setup()
         resp = FakeResponse(FakeRequest())
 
         await self.scraper.handle_response(resp)
@@ -259,7 +246,6 @@ class TestHandleResponse:
 
     @pytest.mark.asyncio
     async def test_dup_url_skipped(self):
-        self.setup()
         req = FakeRequest()
         resp = FakeResponse(req)
 
@@ -274,7 +260,6 @@ class TestHandleResponse:
 
     @pytest.mark.asyncio
     async def test_file_write_fail_no_insert_row(self):
-        self.setup()
         req = FakeRequest()
         self.set_req_vals(req)
         resp = FakeResponse(req)
@@ -300,7 +285,6 @@ class TestHandleResponse:
 
     @pytest.mark.asyncio
     async def test_meta_task_fail_skip_resp(self):
-        self.setup()
         req = FakeRequest()
         self.set_req_vals(req)
         resp = FakeResponse(req)
@@ -316,7 +300,6 @@ class TestHandleResponse:
 
     @pytest.mark.asyncio
     async def test_successful_resp_saved(self):
-        self.setup()
         req = FakeRequest()
         self.set_req_vals(req)
         resp = FakeResponse(req)
@@ -345,7 +328,6 @@ class TestHandleResponse:
 
     @pytest.mark.asyncio
     async def test_htpp_err_resp_captured(self, tmp_path):
-        self.setup()
         db = self.create_test_db(tmp_path)
 
         self.add_snapshot_record(db, self.scraper.snap_id)
@@ -390,7 +372,6 @@ class TestHandleResponse:
 
     @pytest.mark.asyncio
     async def test_resp_metadata_persisted(self, tmp_path):
-        self.setup()
         db = self.create_test_db(tmp_path)
         self.add_snapshot_record(db, self.scraper.snap_id)
         req = FakeRequest()
@@ -444,13 +425,12 @@ class TestHandleResponse:
 
 
 class TestResourceHandling:
-    def setup(self):
+    def setup_method(self):
         self.scraper = PageScraper()
         self.scraper.base_dir = None
         self.scraper.origin_host = "example.com"
 
     def test_write_exact_bytes(self, tmp_path):
-        self.setup()
         self.scraper.base_dir = str(tmp_path)
         url = "https://example.com/page.html"
         data = b"<html>Ultimate Magician of Attack and Defence</html>"
@@ -462,7 +442,6 @@ class TestResourceHandling:
             assert f.read() == data
 
     def test_make_right_dirs(self, tmp_path):
-        self.setup()
         self.scraper.base_dir = str(tmp_path)
         url = "https://example.com/page.html"
         data = b"<html>Ultimate Magician of Attack and Defence</html>"
@@ -758,6 +737,8 @@ class TestHyperlinkProcessing:
                 hyperlink_rules=HyperlinkRules(),
                 snapshot_url=None,
                 depth=0,
+                defer_commit=False,
+                video_recovery_attempts=None,
             ):
                 self.db = db_conn
                 self.archive_page = AsyncMock(return_value="snap-1")

@@ -9,7 +9,7 @@ import asyncio
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
 import sqlite3
-from threading import Thread
+from threading import Event, Thread
 import time
 
 import pytest
@@ -26,7 +26,7 @@ from frontend.src.backend import WebberBackend, Ready
     os.environ.get("WEBBER_RUN_ARCHIVE_E2E") != "1",
     reason="Opt-in real browser integration",
 )
-def test_2_2_1_capture_search_offline_view_and_restart(tmp_path, monkeypatch):
+def test_4_6_2_cancel_capture_then_save_and_reopen_offline(tmp_path, monkeypatch):
     # Override fixed module paths only in the test's backend subprocess.
     # Production continues to use the team's ~/.webber constants.
     build_arguments = WebberBackend.build_arguments
@@ -36,6 +36,10 @@ def test_2_2_1_capture_search_offline_view_and_restart(tmp_path, monkeypatch):
         "from backend.src.scraping import scraper; "
         f"app.BASE_DIR = request_manager.BASE_DIR = scraper.BASE_DIR = {archive_dir!r}; "
         f"app.DB_PATH = request_manager.DB_PATH = scraper.DB_PATH = {archive_dir + '/archive.db'!r}; "
+        # Use an isolated loopback fixture; the public-suffix matcher expects a real domain.
+        "from urllib.parse import urlsplit; "
+        "scraper.PageScraper._apply_hyperlink_rules = "
+        "lambda self, url: urlsplit(url).netloc == urlsplit(self.snapshot_url).netloc; "
         "app.main()"
     )
 
@@ -55,8 +59,27 @@ def test_2_2_1_capture_search_offline_view_and_restart(tmp_path, monkeypatch):
         ),
     }
 
+    assets["/recursive.html"] = (
+        "text/html", b'<a href="/child-a.html">A</a><a href="/child-b.html">B</a>'
+    )
+    for path in ("/slow.html", "/child-a.html", "/child-b.html"):
+        assets[path] = ("text/html", b"<p>Cancellation fixture</p>")
+
+    pending_response = Event()
+    release_response = Event()
+    child_requests = []
+
     class Site(BaseHTTPRequestHandler):
         def do_GET(self):
+            if self.path.startswith("/child-"):
+                child_requests.append(self.path)
+            if self.path == "/slow.html" or (
+                self.path.startswith("/child-") and len(child_requests) == 2
+            ):
+                pending_response.set()
+                if not release_response.wait(20):
+                    return
+
             content_type, body = assets.get(
                 self.path, ("text/plain", b"Not found")
             )
@@ -64,7 +87,10 @@ def test_2_2_1_capture_search_offline_view_and_restart(tmp_path, monkeypatch):
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
-            self.wfile.write(body)
+            try:
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                pass  # Cancellation may close the browser socket first.
 
         def log_message(self, *args):
             pass
@@ -84,7 +110,6 @@ def test_2_2_1_capture_search_offline_view_and_restart(tmp_path, monkeypatch):
             service = ArchiveService(backend.base_url)
             window = MainWindow(
                 service,
-                create_snapshot=service.create_snapshot,
                 debounce_ms=10,
                 settings=QSettings(
                     str(tmp_path / "settings.ini"), QSettings.Format.IniFormat
@@ -176,6 +201,7 @@ def test_2_2_1_capture_search_offline_view_and_restart(tmp_path, monkeypatch):
                 ):
                     assert time.monotonic() < deadline
                     await asyncio.sleep(0.05)
+                await asyncio.sleep(0.01)
                 assert (
                     await javascript(
                         'document.querySelector("#title").textContent'

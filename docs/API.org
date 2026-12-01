@@ -54,6 +54,8 @@
       {
           // (string) URL to archive (fully qualified)
           "url": "https://www.example.com/path/to/file?param1=val&param2=val",
+          // (string, optional) Client-generated UUID (RFC 9562 hex-and-dash format)
+          "job_id": "58c2e179-6e3f-42c4-9dc3-0f2205277149",
           // (object) Some extra options
           // TODO To start, the UI can probably just have a basic list form
           // for testing, but in the future we might want a cleaner UI for
@@ -106,7 +108,16 @@
       }
     #+end_src
 *** Error Responses
-    Only the global error responses defined above apply.
+    A malformed job ID returns 400. A 409 means the job was cancelled and
+    its database transaction was rolled back. The response message reports
+    any failure to remove partial files.
+
+** POST =/snapshots/jobs/{JOB_ID}/cancel=
+   Request cancellation of an active save using its client-generated UUID.
+   Send no request body. A 202 response means the request was accepted.
+   Wait for the original save response to confirm the outcome. A malformed
+   job ID returns 400. A 404 means the job is not active, including when
+   the save request has not registered the ID yet.
 
 ** DELETE =/snapshots/{SNAPSHOT_ID}=
    Delete the snapshot =SNAPSHOT_ID=.
@@ -149,6 +160,38 @@
     #+end_src
 *** Error Responses
     Only the global error responses defined above apply
+
+** POST =/snapshots/archive
+    Creates a Zip archive of the entire web archive. Or potentially specific snapshots
+*** Request
+    Content-Type: application/json
+    #+begin_src json-ts
+      {
+          // (string optional) What we want to be in our archive. Present in
+          // case archival wants to be extended to specific snapshots
+          // default: "ALL"
+          // NOTE "ALL" refers to the entire web archive collection, including
+          // the db file!
+          "archive": "ALL"
+      }
+    #+end_src
+*** Success Response
+    Code: 200 \\
+    Content-Type: application/zip \\
+    Content-Disposition: attatchment; filename="archive_{archive}.zip"
+
+    The response body contains the zip archive as binary data that gets streamed to the reciever.
+
+*** Error Responses
+    - Code: 404 \\
+      Content-Type: application/json
+
+      Indicates that the provided "archive" payload item is not "ALL" or refers to a non-existent snapshot.
+
+      #+begin_src json-ts
+        {}
+      #+end_src
+
 
 
 ** GET =/snapshots/{SNAPSHOT_ID}=
