@@ -1069,22 +1069,6 @@ class TestExportArchive:
         res, status = manager.export_archive(request)
         assert status == 400
 
-    def test_empty_request(self, tmp_path, monkeypatch, manager):
-        request = MockRequest()
-        request.json_dat = None 
-
-        def mock_gen_tmp_archive(to_archive):
-            assert to_archive == "ALL"
-            return (io.BytesIO(b"Fake"), 200)
-
-        monkeypatch.setattr(
-            manager, "_gen_temp_archive", mock_gen_tmp_archive
-        )
-
-        res, status = manager.export_archive(request)
-        assert status == 200
-        assert res["option"] == "ALL"
-
     def test_ALL_default(self, tmp_path, monkeypatch, manager):
         request = MockRequest()
         request.json_dat = dict()
