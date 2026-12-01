@@ -5,7 +5,11 @@ import pytest
 from PySide6.QtCore import Qt, QEvent, QCoreApplication
 from PySide6.QtWidgets import QApplication, QWidget
 
-from frontend.src.bookmarks.bookmark_sidebar import BookmarkSidebar, BookmarkRow, BookmarkOperation
+from frontend.src.bookmarks.bookmark_sidebar import (
+    BookmarkSidebar,
+    BookmarkRow,
+    BookmarkOperation,
+)
 from frontend.src.bookmarks.bookmark_dialogs import BookmarkTargetType
 from frontend.src.archive_service import MockArchiveService, Bookmark, Snapshot
 from frontend.src.api import APIError, BadRequestError
@@ -41,7 +45,7 @@ def get_row_count(sidebar):
     return len(get_rows(sidebar))
 
 
-class TestSidebarInitialization:
+class Task4_5_2_TestSidebarInitialization:
     """Test sidebar initialization and basic setup."""
 
     def test_initializes_with_demo_bookmarks(self, sidebar, app):
@@ -55,7 +59,9 @@ class TestSidebarInitialization:
         """Search input widget is accessible."""
         sidebar, _ = sidebar
         assert sidebar.ui.bookmarkSearch is not None
-        assert isinstance(sidebar.ui.bookmarkSearch, type(sidebar.get_search_input()))
+        assert isinstance(
+            sidebar.ui.bookmarkSearch, type(sidebar.get_search_input())
+        )
 
     def test_retry_button_hidden_initially(self, sidebar):
         """Retry button is hidden when no error has occurred."""
@@ -68,7 +74,7 @@ class TestSidebarInitialization:
         assert not sidebar.ui.bookmarkList.horizontalScrollBar().isEnabled()
 
 
-class TestSearchFunctionality:
+class Task4_5_2_TestSearchFunctionality:
     """Test bookmark search and filtering."""
 
     def test_filter_by_query(self, sidebar, app):
@@ -132,7 +138,7 @@ class TestSearchFunctionality:
         assert get_row_count(sidebar) == 1
 
 
-class TestBookmarkRowSignals:
+class Task4_5_2_TestBookmarkRowSignals:
     """Test signals emitted by BookmarkRow."""
 
     def test_row_clicked_emits_signal(self, sidebar, app):
@@ -181,7 +187,7 @@ class TestBookmarkRowSignals:
         assert f"ID: {row._bookmark.id}" in text
 
 
-class TestCRUDOperations:
+class Task4_5_2_TestCRUDOperations:
     """Test create, rename, and delete operations."""
 
     def test_create_bookmark(self, sidebar, app):
@@ -211,7 +217,13 @@ class TestCRUDOperations:
         original_name = rows[0]._bookmark.name
 
         sidebar.rename_bookmark(original_id, "Renamed Bookmark")
-        until(app, lambda: any(r._bookmark.name == "Renamed Bookmark" for r in get_rows(sidebar)))
+        until(
+            app,
+            lambda: any(
+                r._bookmark.name == "Renamed Bookmark"
+                for r in get_rows(sidebar)
+            ),
+        )
         # Verify old name is gone and new name is present
         names = [r._bookmark.name for r in get_rows(sidebar)]
         assert "Renamed Bookmark" in names
@@ -231,7 +243,7 @@ class TestCRUDOperations:
         assert bookmark_id not in ids
 
 
-class TestErrorHandling:
+class Task4_5_2_TestErrorHandling:
     """Test error handling for failed operations."""
 
     def test_search_error_shows_retry(self, sidebar, app):
@@ -245,7 +257,10 @@ class TestErrorHandling:
 
         service.search_bookmarks = failing_search
         sidebar.search()
-        until(app, lambda: sidebar._requests.get(BookmarkOperation.SEARCH) is None)
+        until(
+            app,
+            lambda: sidebar._requests.get(BookmarkOperation.SEARCH) is None,
+        )
         assert "Could not load bookmarks" in sidebar.ui.bookmarkCount.text()
         assert len(messages) == 1
         assert "Could not complete" in messages[0]
@@ -270,7 +285,9 @@ class TestErrorHandling:
         messages = []
         sidebar.status_message.connect(messages.append)
 
-        async def failing_update(bookmark_id, *, name=None, snapshot_id=None, file_id=None):
+        async def failing_update(
+            bookmark_id, *, name=None, snapshot_id=None, file_id=None
+        ):
             raise OSError("Rename failed")
 
         service.update_bookmark = failing_update
@@ -293,7 +310,7 @@ class TestErrorHandling:
         assert "Could not complete" in messages[0]
 
 
-class TestTaskManagement:
+class Task4_5_2_TestTaskManagement:
     """Test async task tracking and cancellation."""
 
     def test_cancel_all_tasks_on_close(self, sidebar, app):
@@ -318,6 +335,7 @@ class TestTaskManagement:
         """Stale search results don't replace newer query results."""
         sidebar, service = sidebar
         from threading import Event
+
         started = Event()
         release = Event()
         query_log = []
@@ -346,7 +364,7 @@ class TestTaskManagement:
         assert sidebar.ui.bookmarkCount.text() == "0 bookmarks"
 
 
-class TestThemeSupport:
+class Task4_5_2_TestThemeSupport:
     """Test theme switching functionality."""
 
     def test_set_theme_light(self, sidebar):
@@ -369,7 +387,7 @@ class TestThemeSupport:
         # Should not raise and should apply light theme
 
 
-class TestNewBookmarkRequest:
+class Task4_5_2_TestNewBookmarkRequest:
     """Test the new bookmark button."""
 
     def test_new_button_emits_signal(self, sidebar):

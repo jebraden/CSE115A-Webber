@@ -19,7 +19,7 @@ def app():
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
-class TestNewBookmarkDialog:
+class Task4_5_2_TestNewBookmarkDialog:
     """Tests for NewBookmarkDialog."""
 
     def test_initialization_stores_parameters(self, app):
@@ -188,7 +188,7 @@ class TestNewBookmarkDialog:
         dialog.close()
 
 
-class TestRenameBookmarkDialog:
+class Task4_5_2_TestRenameBookmarkDialog:
     """Tests for RenameBookmarkDialog."""
 
     def test_initialization_stores_bookmark(self, app):
@@ -242,7 +242,7 @@ class TestRenameBookmarkDialog:
         dialog.close()
 
 
-class TestIntegration:
+class Task4_5_2_TestIntegration:
     """Integration tests combining both dialog types."""
 
     def test_rename_preserves_id(self, app):
