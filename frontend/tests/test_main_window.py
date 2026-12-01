@@ -3,7 +3,8 @@
 from datetime import datetime, timezone
 from pathlib import Path
 import pytest
-from PySide6.QtCore import QCoreApplication, QEvent, QSettings
+from PySide6.QtCore import QCoreApplication, QEvent, QSettings, Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 from frontend.src.archive_list.service import MockSnapshotService, Snapshot
 from frontend.src import main_window
@@ -55,7 +56,7 @@ def test_US_2_2_T_5_navigation_embeds_statistics_panel(window):
     window.ui.statisticsButton.click()
     assert window.ui.mainStack.currentWidget() is window.ui.statisticsPage
     assert window.statistics_widget is not None
-    assert window.statistics_widget.parent() is window.ui.statisticsPage
+    assert window.statistics_widget.parent() is window.ui.statisticsContents
     assert (
         window.statistics_widget.stacked_content.currentWidget()
         is window.statistics_widget.init_page
@@ -110,6 +111,25 @@ def test_popout_keeps_embedded_selection_and_reuses_window(window):
     popup.close()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     assert window._windows == {}
+
+
+@pytest.mark.parametrize("destination", ["statisticsButton", "settingsButton"])
+def test_save_page_is_only_available_on_archives(window, destination):
+    window.show()
+    ui = window.ui
+    assert ui.savePageButton.isVisible()
+    ui.savePageButton.click()
+    assert ui.capturePanel.isVisible()
+
+    getattr(ui, destination).click()
+    assert not ui.savePageButton.isVisible()
+    assert not ui.capturePanel.isVisible()
+
+    ui.archivesButton.click()
+    assert ui.savePageButton.isVisible()
+    assert not ui.capturePanel.isVisible()
+    ui.savePageButton.click()
+    assert ui.capturePanel.isVisible()
 
 
 def test_capture_emits_only_valid_urls_without_false_success(window):
@@ -358,6 +378,109 @@ def test_tab_close_icon_is_centered_and_closes_correct_tab_after_move(window):
     button.click()
     assert window.tab_bar.count() == 1
     assert window._snapshot.id == "missing"
+
+
+def test_statistics_wheel_zoom_keeps_scale_after_viewport_resize(window, app):
+    from PySide6.QtCore import QPoint, QPointF
+    from PySide6.QtGui import QWheelEvent
+
+    window.show()
+    window.ui.statisticsButton.click()
+    panel = window.statistics_widget
+    panel.stacked_content.setCurrentWidget(panel.stats_page)
+    graph = panel.graph
+    graph.add_data("Snapshots", [1, 2], [1, 2], "green")
+    graph.update_graph()
+    app.processEvents()
+    fit_scale = graph.zoom
+
+    viewport = graph.viewport()
+    for _ in range(8):
+        center = viewport.rect().center()
+        event = QWheelEvent(
+            QPointF(center),
+            QPointF(viewport.mapToGlobal(center)),
+            QPoint(),
+            QPoint(0, 120),
+            Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier,
+            Qt.ScrollPhase.NoScrollPhase,
+            False,
+        )
+        app.sendEvent(viewport, event)
+        app.processEvents()
+
+    zoomed_scale = graph.zoom
+    assert zoomed_scale > fit_scale * 2
+    assert max(graph.horizontalScrollBar().maximum(), graph.verticalScrollBar().maximum()) > 0
+    window.resize(window.width() + 100, window.height() + 100)
+    app.processEvents()
+    assert graph.zoom == pytest.approx(zoomed_scale)
+
+    QTest.keyClick(graph, Qt.Key.Key_0)
+    app.processEvents()
+    assert graph.zoom < zoomed_scale
+    assert graph.horizontalScrollBar().maximum() == 0
+    assert graph.verticalScrollBar().maximum() == 0
+
+
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_statistics_scrolls_at_small_sizes_and_numbers_panel_can_collapse(window, app, theme):
+    default_height = window.minimumHeight()
+    window.set_theme(theme, persist=False)
+    window.show()
+    window.ui.statisticsButton.click()
+    panel = window.statistics_widget
+    panel.custom_radio.click()
+    panel.stacked_content.setCurrentWidget(panel.stats_page)
+    scroll_area = window.ui.statisticsScrollArea
+    vertical_bar = scroll_area.verticalScrollBar()
+    horizontal_bar = scroll_area.horizontalScrollBar()
+    window.resize(1400, 900)
+    app.processEvents()
+    assert vertical_bar.maximum() == 0
+    assert horizontal_bar.maximum() == 0
+
+    assert window.minimumHeight() < default_height
+    window.resize(window.minimumWidth(), window.minimumHeight())
+    app.processEvents()
+    assert window.height() == window.minimumHeight()
+    assert vertical_bar.maximum() > 0
+    assert horizontal_bar.maximum() == 0
+    assert scroll_area.widget().width() == scroll_area.viewport().width()
+    assert panel.custom_end.y() > panel.custom_start_check.geometry().bottom()
+    assert panel.splitter.orientation() == Qt.Orientation.Vertical
+
+    for control in (
+        panel.custom_start,
+        panel.custom_start_check,
+        panel.custom_end,
+        panel.custom_end_check,
+    ):
+        assert control.isVisible()
+        assert control.width() >= control.sizeHint().width()
+    assert panel.custom_start.geometry().bottom() < panel.custom_start_check.y()
+    assert panel.custom_end.geometry().bottom() < panel.custom_end_check.y()
+
+    vertical_bar.setValue(vertical_bar.maximum())
+    assert scroll_area.widget().y() < 0
+
+    splitter = panel.splitter
+    assert splitter.isVisible()
+    assert all(splitter.sizes())
+    splitter.moveSplitter(splitter.height(), 1)
+    assert splitter.sizes()[1] == 0
+    splitter.moveSplitter(splitter.height() // 2, 1)
+    assert splitter.sizes()[1] > 0
+
+    window.resize(1400, 900)
+    QTest.qWait(20)
+    assert panel.splitter.orientation() == Qt.Orientation.Horizontal
+    assert panel.custom_end.y() == panel.custom_start.y()
+    assert vertical_bar.maximum() == 0
+
+    window.ui.archivesButton.click()
+    assert window.minimumHeight() == default_height
 
 
 @pytest.mark.asyncio

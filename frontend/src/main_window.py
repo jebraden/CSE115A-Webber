@@ -283,9 +283,7 @@ class MainWindow(QMainWindow):
         u = self.ui
         # Embed task 2.4.1 in the existing navigation instead of a separate window.
         self.statistics_widget = None
-        statistics_layout = QVBoxLayout(u.statisticsPage)
-        statistics_layout.setContentsMargins(28, 28, 28, 28)
-        statistics_layout.setSpacing(12)
+        statistics_layout = u.statisticsContents.layout()
         demo_statistics = demo and statistics_api is None
         if demo_statistics:
             from .statistics.mock_api import MockWebberAPI
@@ -294,13 +292,14 @@ class MainWindow(QMainWindow):
         if statistics_api is not None:
             from .statistics.statistics import StatisticsWidget
 
-            self.statistics_widget = StatisticsWidget(statistics_api, u.statisticsPage)
+            self.statistics_widget = StatisticsWidget(statistics_api, u.statisticsContents)
             statistics_layout.addWidget(self.statistics_widget)
+            u.statisticsScrollArea.installEventFilter(self)
         else:
             statistics_layout.addWidget(
                 QLabel(
                     "Statistics are unavailable until the backend is connected.",
-                    u.statisticsPage,
+                    u.statisticsContents,
                 )
             )
         self._light_stylesheet = self.styleSheet()
@@ -370,10 +369,13 @@ class MainWindow(QMainWindow):
         u.statisticsButton.clicked.connect(
             lambda: u.mainStack.setCurrentWidget(u.statisticsPage)
         )
+        self._default_minimum_height = self.minimumHeight()
+        u.mainStack.currentChanged.connect(self._update_main_page)
         u.savePageButton.toggled.connect(self._focus_capture)
         u.cancelCaptureButton.clicked.connect(
             lambda: u.savePageButton.setChecked(False)
         )
+        self._update_main_page()
         u.captureButton.clicked.connect(self.request_capture)
         u.urlInput.returnPressed.connect(self.request_capture)
         self._search_timer = QTimer(self)
@@ -454,6 +456,17 @@ class MainWindow(QMainWindow):
         u.resetSettingsButton.clicked.connect(self.reset_all_settings)
         self.update_viewing_preferences(persist=False)
         self.search()
+
+    def _update_main_page(self):
+        u = self.ui
+        page = u.mainStack.currentWidget()
+        on_archives = page is u.archivesPage
+        if not on_archives:
+            u.savePageButton.setChecked(False)
+        u.savePageButton.setVisible(on_archives)
+        self.setMinimumHeight(
+            280 if page is u.statisticsPage else self._default_minimum_height
+        )
 
     def set_sidebar_visible(self, visible):
         u = self.ui
@@ -860,6 +873,21 @@ class MainWindow(QMainWindow):
             self.open_in_window(self._hover_item.data(Qt.ItemDataRole.UserRole))
 
     def eventFilter(self, obj, event):
+        u = self.ui
+        if obj is u.statisticsScrollArea and event.type() == QEvent.Type.Resize:
+            margins = u.statisticsContents.layout().contentsMargins()
+            available_width = (
+                event.size().width()
+                - u.statisticsScrollArea.verticalScrollBar().sizeHint().width()
+                - margins.left()
+                - margins.right()
+            )
+            if self.statistics_widget.reflow(available_width):
+                layout = u.statisticsContents.layout()
+                layout.invalidate()
+                layout.activate()
+                # Recalculate the scroll range after the content lays out again.
+                QApplication.postEvent(obj, QEvent(QEvent.Type.LayoutRequest))
         if obj is self.ui.snapshotList.viewport() and event.type() == QEvent.Type.Leave:
             if not self.popout.underMouse() and not self.popout.hasFocus():
                 self.popout.hide()

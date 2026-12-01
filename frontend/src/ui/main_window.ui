@@ -451,11 +451,22 @@ QWidget#StatisticsWidget QLabel#statisticsSectionHeading {
     border: none;
 }
 
-QWidget#StatisticsWidget QSplitter::handle,
+QWidget#StatisticsWidget QSplitter::handle:horizontal {
+    width: 10px;
+    background: #cececa;
+    border-left: 4px solid #f8f8f6;
+    border-right: 4px solid #f8f8f6;
+}
+
+QWidget#StatisticsWidget QSplitter::handle:vertical {
+    height: 10px;
+    background: #cececa;
+    border-top: 4px solid #f8f8f6;
+    border-bottom: 4px solid #f8f8f6;
+}
+
 QWidget#StatisticsWidget QSplitter::handle:hover {
-    background: transparent;
-    border: none;
-    width: 20px;
+    background: #566446;
 }
 
 QWidget#StatisticsWidget QLabel,
@@ -1218,7 +1229,54 @@ QWidget#StatisticsWidget QGraphicsView {
                 </item>
               </layout>
             </widget>
-            <widget class="QWidget" name="statisticsPage"/>
+            <widget class="QWidget" name="statisticsPage">
+              <layout class="QVBoxLayout" name="statisticsPageLayout">
+                <property name="leftMargin">
+                  <number>0</number>
+                </property>
+                <property name="topMargin">
+                  <number>0</number>
+                </property>
+                <property name="rightMargin">
+                  <number>0</number>
+                </property>
+                <property name="bottomMargin">
+                  <number>0</number>
+                </property>
+                <item>
+                  <widget class="QScrollArea" name="statisticsScrollArea">
+                    <property name="frameShape">
+                      <enum>QFrame::NoFrame</enum>
+                    </property>
+                    <property name="horizontalScrollBarPolicy">
+                      <enum>Qt::ScrollBarPolicy::ScrollBarAlwaysOff</enum>
+                    </property>
+                    <property name="widgetResizable">
+                      <bool>true</bool>
+                    </property>
+                    <widget class="QWidget" name="statisticsContents">
+                      <layout class="QVBoxLayout" name="statisticsLayout">
+                        <property name="sizeConstraint">
+                          <enum>QLayout::SetNoConstraint</enum>
+                        </property>
+                        <property name="leftMargin">
+                          <number>28</number>
+                        </property>
+                        <property name="topMargin">
+                          <number>28</number>
+                        </property>
+                        <property name="rightMargin">
+                          <number>28</number>
+                        </property>
+                        <property name="bottomMargin">
+                          <number>28</number>
+                        </property>
+                      </layout>
+                    </widget>
+                  </widget>
+                </item>
+              </layout>
+            </widget>
             <widget class="QWidget" name="settingsPage">
               <layout class="QVBoxLayout" name="settingsPageLayout">
                 <property name="leftMargin">

@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QWidget,
     QApplication,
     QLabel,
+    QBoxLayout,
     QSizePolicy,
     QAbstractButton,
     QAbstractItemView,
@@ -73,6 +74,7 @@ class StatisticsWidget(QWidget, Ui_StatisticsWidget):
         self.api = api
 
         self.setupUi(self)
+        self._wide_layout_width = None
         self.setProperty("keyboardNavigation", False)
         self.verticalLayout_2.setContentsMargins(0, 0, 0, 0)
         self.verticalLayout_2.setSpacing(18)
@@ -101,18 +103,17 @@ class StatisticsWidget(QWidget, Ui_StatisticsWidget):
         period_section, period_layout = section_wrapper(self.range_box)
         self.verticalLayout_2.replaceWidget(self.range_box, period_section)
         period_layout.addWidget(self.range_box)
-        # Use a plain row with spacing, rather than a visible splitter handle.
-        self.horizontalLayout_3.removeWidget(self.splitter)
-        self.horizontalLayout_3.setSpacing(20)
-        for box, stretch in ((self.graph_box, 3), (self.numbers_box, 2)):
-            box.setParent(self.stats_page)
+        for index, box in enumerate((self.graph_box, self.numbers_box)):
             section, layout = section_wrapper(box)
             box.setSizePolicy(
                 QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
             )
             layout.addWidget(box, 1)
-            self.horizontalLayout_3.addWidget(section, stretch)
-        self.splitter.hide()
+            self.splitter.insertWidget(index, section)
+        self.splitter.setHandleWidth(10)
+        self.splitter.setCollapsible(0, False)
+        self.splitter.setCollapsible(1, True)
+        self.splitter.setSizes([600, 400])
         self.stats_table.setVerticalScrollMode(
             QAbstractItemView.ScrollMode.ScrollPerPixel
         )
@@ -146,6 +147,45 @@ class StatisticsWidget(QWidget, Ui_StatisticsWidget):
 
         self.period_buttons.buttonToggled.connect(self._handle_period_button_toggle)
         self.graph_buttons.buttonToggled.connect(self._handle_graph_button_toggle)
+
+    def reflow(self, available_width):
+        """Stack the period controls and results when the wide layout won't fit."""
+        if self._wide_layout_width is None:
+            self.ensurePolished()
+            self._wide_layout_width = self.minimumSizeHint().width()
+        compact = available_width < self._wide_layout_width
+        orientation = Qt.Orientation.Vertical if compact else Qt.Orientation.Horizontal
+        if self.splitter.orientation() == orientation:
+            return False
+
+        direction = (
+            QBoxLayout.Direction.TopToBottom
+            if compact
+            else QBoxLayout.Direction.LeftToRight
+        )
+        self.horizontalLayout_2.setDirection(direction)
+        presets = (
+            self.today_radio, self.yesterday_radio, self.week_radio,
+            self.month_radio, self.year_radio, self.all_time_radio,
+        )
+        for index, button in enumerate(presets):
+            row, column = divmod(index, 3) if compact else (0, index)
+            self.gridLayout.addWidget(button, row, column)
+        if compact:
+            self.gridLayout.addWidget(self.custom_radio, 2, 0)
+            self.gridLayout.addWidget(self.custom_period_box, 3, 0, 1, 3)
+            self.gridLayout.addWidget(self.generate_button, 2, 2, Qt.AlignmentFlag.AlignRight)
+        else:
+            self.gridLayout.addWidget(self.custom_radio, 1, 0)
+            self.gridLayout.addWidget(self.custom_period_box, 1, 1, 1, 5)
+            self.gridLayout.addWidget(self.generate_button, 1, 6, Qt.AlignmentFlag.AlignCenter)
+
+        sizes = self.splitter.sizes()
+        self.splitter.setOrientation(orientation)
+        self.graph.setMinimumHeight(200 if compact else 0)
+        self.splitter.setSizes(sizes)
+        self.layout().activate()
+        return True
 
     def eventFilter(self, watched, event):
         keyboard = None
