@@ -3,6 +3,7 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
+from uuid import uuid4
 from urllib.parse import urlsplit
 
 from .api import APIError, WebberAPI
@@ -15,6 +16,24 @@ import re
 import os
 import re
 
+
+
+class ArchiveCapture:
+    """One save request and its matching cancellation request."""
+
+    def __init__(self, service, url, crawl, job_id):
+        self._service = service
+        self._url = url
+        self._crawl = crawl
+        self._job_id = job_id
+
+    async def result(self):
+        return await self._service.create_snapshot(
+            self._url, crawl=self._crawl, job_id=self._job_id
+        )
+
+    async def cancel(self):
+        return await self._service.cancel_archive(self._job_id)
 
 
 class ArchiveService:
@@ -84,6 +103,9 @@ class ArchiveService:
         return sorted((value for value in snapshots if value is not None),
                       key=lambda value: (value.archived_at, value.id), reverse=True)
 
+    def start_archive(self, url, *, crawl=None) -> ArchiveCapture:
+        return ArchiveCapture(self, url, crawl, str(uuid4()))
+
     async def create_snapshot(self, url, *, crawl=None, job_id=None):
         """Save a URL with optional backend crawl rules and cancellation."""
         # Keep waiting for the final result while the user can still cancel.
@@ -101,7 +123,8 @@ class ArchiveService:
         return await self._network("_cancel_archive", job_id)
 
     async def _cancel_archive(self, api, job_id):
-        # The cancel request can arrive just before the save registers its ID.
+        # Retry only 404 (a job ID that is not active yet). A quick Cancel
+        # can reach the backend before the save has registered the job.
         async with asyncio.timeout(5):
             for _ in range(10):
                 if await api.cancel_archive(job_id):

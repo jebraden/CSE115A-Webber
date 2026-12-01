@@ -6,13 +6,11 @@ from argparse import ArgumentParser
 import sys
 import os
 import sqlite3
-from threading import Lock
-from uuid import UUID
 import re
 
 logger = logging.getLogger(__name__)
 
-from .archive_job import ArchiveJob
+from .archive_job import ArchiveJobs
 from .request_manager import RequestManager
 from .paths import BASE_DIR, DB_PATH
 from flask import Flask, jsonify, Response, request, send_file
@@ -70,45 +68,20 @@ def create_app(
     def health():
         return jsonify({"status": "ok"}), 200
 
-    archive_jobs: dict[UUID, ArchiveJob] = {}
-    archive_jobs_lock = Lock()
+    archive_jobs = ArchiveJobs()
 
     @app.route("/snapshots/create", methods=["POST"])
     def create_snapshot():
-        payload = request.get_json(silent=True)
-        job_id = payload.get("job_id") if isinstance(payload, dict) else None
-        if job_id is None:
-            with RequestManager(DB_PATH) as manager:
-                resp = manager.create_snapshot(request)
-            return jsonify(resp[0]), resp[1]
+        with RequestManager(DB_PATH, archive_jobs=archive_jobs) as manager:
+            body, status = manager.create_snapshot(request)
+        return jsonify(body), status
 
-        try:
-            job_id = UUID(job_id) if isinstance(job_id, str) else None
-        except ValueError:
-            job_id = None
-        if job_id is None:
-            return jsonify(message="Expected a UUID for job_id."), 400
-
-        job = ArchiveJob()
-        with archive_jobs_lock:
-            if job_id in archive_jobs:
-                return jsonify(message="This archive job ID is already active."), 400
-            archive_jobs[job_id] = job
-        try:
-            with RequestManager(DB_PATH) as manager:
-                resp = manager.create_snapshot(request, job=job)
-            return jsonify(resp[0]), resp[1]
-        finally:
-            with archive_jobs_lock:
-                del archive_jobs[job_id]
-
-    @app.route("/snapshots/jobs/<uuid:job_id>/cancel", methods=["POST"])
+    @app.route("/snapshots/jobs/<job_id>/cancel", methods=["POST"])
     def cancel_archive(job_id):
-        with archive_jobs_lock:
-            job = archive_jobs.get(job_id)
-        if job is None or not job.cancel():
-            return jsonify(message="Archive job is no longer active."), 404
-        return "", 202
+        # This endpoint only signals the running job, so it needs no DB connection.
+        manager = RequestManager(DB_PATH, archive_jobs=archive_jobs)
+        body, status = manager.cancel_archive(job_id)
+        return jsonify(body), status
 
     @app.route("/snapshots/delete", methods=["POST"])
     def delete_snapshots():

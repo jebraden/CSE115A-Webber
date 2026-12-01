@@ -235,6 +235,7 @@ class MockScraper:
         hyperlink_rules=HyperlinkRules(),
         snapshot_url=None,
         depth=0,
+        defer_commit=False,
     ):
         self.db = db_conn
         self.archive_page = AsyncMock(return_value="snap-1")

@@ -3,8 +3,6 @@
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import urlsplit
-from uuid import uuid4
-import inspect
 import asyncio
 import logging
 
@@ -46,7 +44,7 @@ from .viewing import DEFAULTS, normalize_preferences
 from .archive_list.loader import load_snapshots
 from .archive_document import load_archive, display_archive
 from .integration_errors import error_text, snapshot_id
-from .api import APIError
+from .api import ArchiveCancelledError
 
 logger = logging.getLogger(__name__)
 
@@ -123,8 +121,6 @@ class MainWindow(QMainWindow):
         *,
         demo=False,
         settings=None,
-        create_snapshot=None,
-        cancel_archive=None,
         debounce_ms=200,
     ):
         super().__init__()
@@ -132,9 +128,7 @@ class MainWindow(QMainWindow):
             settings if settings is not None else QSettings("Webber", "Webber")
         )
         self._service = service
-        self._create_snapshot = create_snapshot
-        self._cancel_archive = cancel_archive
-        self._capture_job_id = self._cancel_request = None
+        self._capture = self._cancel_request = None
         self._closed = False
         self._search_request = self._capture_request = None
         self._document_requests = {}
@@ -484,7 +478,8 @@ class MainWindow(QMainWindow):
         url = self.ui.urlInput.text().strip()
         if not url:
             return
-        if self._create_snapshot is None:
+        start_archive = getattr(self._service, "start_archive", None)
+        if start_archive is None:
             # Keep the Designer/demo seam explicit; demo saves never pretend
             # to persist a webpage.
             try:
@@ -509,18 +504,11 @@ class MainWindow(QMainWindow):
                 "depth": self.ui.crawlDepthInput.value(),
                 "top_level_only": self.ui.crawlSameDomainCheck.isChecked(),
             }
-        if self._cancel_archive is not None:
-            self._capture_job_id = str(uuid4())
-            options["job_id"] = self._capture_job_id
+        self._capture = capture = start_archive(url, **options)
         self.capture_requested.emit(url)
-        create = self._create_snapshot
 
         async def operation():
-            if inspect.iscoroutinefunction(create):
-                result = await create(url, **options)
-            else:
-                result = await asyncio.to_thread(create, url, **options)
-            return snapshot_id(result)
+            return snapshot_id(await capture.result())
 
         self.ui.urlInput.setEnabled(False)
         self.ui.captureOptionsPanel.setEnabled(False)
@@ -532,7 +520,7 @@ class MainWindow(QMainWindow):
         )
 
     def cancel_capture(self):
-        if self._capture_job_id is None:
+        if self._capture is None:
             self.ui.savePageButton.setChecked(False)
             return
         if self._cancel_request is not None:
@@ -540,7 +528,7 @@ class MainWindow(QMainWindow):
         self.ui.cancelCaptureButton.setEnabled(False)
         self.ui.captureStatus.setText("Cancelling…")
         self._cancel_request = self._start_task(
-            self._cancel_archive(self._capture_job_id),
+            self._capture.cancel(),
             self._cancel_result,
             self._cancel_error,
         )
@@ -558,7 +546,7 @@ class MainWindow(QMainWindow):
 
     def _finish_capture(self):
         self._capture_request = None
-        self._capture_job_id = self._cancel_request = None
+        self._capture = self._cancel_request = None
         self.capture_progress.hide()
         self.ui.urlInput.setEnabled(True)
         self.ui.captureOptionsPanel.setEnabled(True)
@@ -578,9 +566,9 @@ class MainWindow(QMainWindow):
             return
         self._finish_capture()
         self.ui.captureButton.setEnabled(True)
-        if isinstance(failure, APIError) and failure.code == 409:
+        if isinstance(failure, ArchiveCancelledError):
             self.ui.captureButton.setText("Save page")
-            self.ui.captureStatus.setText("Cancelled. URL and options kept.")
+            self.ui.captureStatus.setText(error_text(failure) + " URL and options kept.")
         else:
             self.ui.captureButton.setText("Retry")
             self.ui.captureStatus.setText(error_text(failure) + " URL kept.")

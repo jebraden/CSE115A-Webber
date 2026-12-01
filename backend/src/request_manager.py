@@ -14,6 +14,7 @@ import flask
 from typing import Any
 from types import UnionType
 from urllib.parse import urlencode, unquote, urlsplit, parse_qs
+from .archive_job import ArchiveJob, ArchiveJobs
 from .scraping.scraper import PageScraper, HyperlinkRules
 from .paths import BASE_DIR, DB_PATH
 from playwright.async_api import TimeoutError as ScrapeTimeout
@@ -52,8 +53,9 @@ def _sql_regexp(pattern, url):
 
 
 class RequestManager:
-    def __init__(self, db_path):
+    def __init__(self, db_path, *, archive_jobs: ArchiveJobs | None = None):
         self.db_path = db_path
+        self._archive_jobs = archive_jobs
         self._db: sqlite3.Connection | None = None
 
     @property
@@ -86,7 +88,7 @@ class RequestManager:
         else:
             return None
 
-    def create_snapshot(self, request, *, job=None) -> tuple[dict, int]:
+    def create_snapshot(self, request) -> tuple[dict, int]:
         payload = request.get_json(silent=True)
         res = self._json_check(payload)
         if res:
@@ -131,25 +133,57 @@ class RequestManager:
                 "Encountered error parsing crawl options"
             )
 
-        # Parameters validated
-        # Currently on GET explicitly supported
-        scraper = PageScraper(db_conn=self.db, hyperlink_rules=rules)
+        if "job_id" not in payload:
+            return self._capture_snapshot(url, rules)
+        job_id = self._parse_archive_job_id(payload["job_id"])
+        if job_id is None:
+            return self.bad_request("Expected job_id in UUID format.")
+        if self._archive_jobs is None:
+            return self.internal_server_error("Archive cancellation is unavailable.")
+        job = self._archive_jobs.register(job_id)
+        if job is None:
+            return self.bad_request("This archive job ID is already active.")
+        try:
+            return self._capture_snapshot(url, rules, job=job)
+        finally:
+            self._archive_jobs.remove(job_id)
+
+    @staticmethod
+    def _parse_archive_job_id(value) -> uuid.UUID | None:
+        if not isinstance(value, str):
+            return None
+        try:
+            job_id = uuid.UUID(value)
+        except ValueError:
+            return None
+        return job_id if str(job_id) == value.lower() else None
+
+    def cancel_archive(self, value: str) -> tuple[dict, int]:
+        job_id = self._parse_archive_job_id(value)
+        if job_id is None:
+            return self.bad_request("Expected job_id in UUID format.")
+        if self._archive_jobs is None or not self._archive_jobs.cancel(job_id):
+            return self.not_found("Archive job is no longer active.")
+        return {}, 202
+
+    def _capture_snapshot(
+        self, url: str, rules: HyperlinkRules, *, job: ArchiveJob | None = None
+    ) -> tuple[dict, int]:
+        scraper = PageScraper(
+            db_conn=self.db, hyperlink_rules=rules, defer_commit=job is not None
+        )
         try:
             if job is None:
                 snap_id = asyncio.run(scraper.archive_page(url))
             else:
-                scraper.defer_commit = True
-                snap_id = asyncio.run(job.run(scraper.archive_page, url))
+                snap_id = job.run(lambda: scraper.archive_page(url))
                 if isinstance(snap_id, str) and snap_id:
                     job.commit(self.db)
         except asyncio.CancelledError:
             self.db.rollback()
-            try:
-                scraper.discard_files()
-            except OSError:
-                logger.exception("Unable to remove cancelled archive files")
-                return self.internal_server_error("Could not remove the partial archive files.")
-            return {"message": "Archiving cancelled."}, 409
+            if not scraper.discard_files():
+                return {"message": "Cancelled. Some partial files could not be removed."}, 409
+            return {"message": "Cancelled."}, 409
         except TimeoutError, ScrapeTimeout:
             self.db.rollback()
             return {

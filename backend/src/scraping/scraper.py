@@ -90,15 +90,20 @@ class PageScraper:
         hyperlink_rules=None,
         snapshot_url=None,
         depth=0,
+        defer_commit: bool = False,
+        video_recovery_attempts: set[str] | None = None,
     ):
 
         self.saved_urls = set()
-        self.video_recovery_attempts: set[str] = set()
+        self.video_recovery_attempts = (
+            set() if video_recovery_attempts is None else video_recovery_attempts
+        )
         self.saved_resources = dict()
         self.style_sheets = set()
         self.req_metadata = dict()
         self.tasks = []
-        self.defer_commit = False
+        self.snap_id: str | None = None
+        self.defer_commit = defer_commit
         self.working = False
         self.debug = debug
         self.db = db_conn
@@ -490,13 +495,19 @@ class PageScraper:
                             logger.info("Request on %s triggered a download: Skipping", url)
                             return None
                         raise
+                    logger.info("Starting scroll for %s", url)
+                    scroll_start = time.monotonic()
                     await self.scroll_page(page)
+                    logger.info("Scroll for %s took %.2fs", url, time.monotonic() - scroll_start)
                     if self.depth < self.hyperlink_rules.max_depth:
                         hyperlinks = await self.gather_hyperlinks(page)
                 finally:
                     page.remove_listener("request", self.handle_requests)
                     page.remove_listener("response", self.on_response)
+                logger.info("Starting resource drain for %s", url)
+                drain_start = time.monotonic()
                 await self._drain_tasks()
+                logger.info("Resource drain for %s took %.2fs", url, time.monotonic() - drain_start)
                 self.rewrite_resource_paths()
             finally:
                 for task in self.tasks:
@@ -522,16 +533,21 @@ class PageScraper:
 
         if not self.defer_commit:
             self.db.commit()
+        logger.info("Archive capture for %s took %.2fs", url, end_time - self.time)
         self.working = False
         return self.snap_id
 
-    def discard_files(self):
-        snap_id = getattr(self, "snap_id", None)
-        if snap_id is not None:
-            try:
-                shutil.rmtree(os.path.join(BASE_DIR, snap_id))
-            except FileNotFoundError:
-                pass
+    def discard_files(self) -> bool:
+        if self.snap_id is None:
+            return True
+        try:
+            shutil.rmtree(os.path.join(BASE_DIR, self.snap_id))
+        except FileNotFoundError:
+            logger.debug("No partial files to remove for snapshot %s", self.snap_id)
+        except OSError:
+            logger.exception("Could not remove partial files for snapshot %s", self.snap_id)
+            return False
+        return True
 
     async def _drain_tasks(self):
         """
@@ -596,10 +612,9 @@ class PageScraper:
                 hyperlink_rules=self.hyperlink_rules,
                 snapshot_url=self.snapshot_url,
                 depth=self.depth + 1,
+                defer_commit=self.defer_commit,
+                video_recovery_attempts=self.video_recovery_attempts,
             )
-
-            scraper.defer_commit = self.defer_commit
-            scraper.video_recovery_attempts = self.video_recovery_attempts
             res = await scraper.archive_page(
                 url,
                 headers,

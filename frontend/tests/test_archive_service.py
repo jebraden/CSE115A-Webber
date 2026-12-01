@@ -132,3 +132,43 @@ async def test_export_archive(options, tmp_path):
         assert len(requests) == 1
     finally:
         service.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first_status", [404, 500])
+async def test_4_6_2_cancel_retries_only_before_job_is_registered(first_status):
+    import json
+    from uuid import UUID
+
+    requests = []
+
+    def respond(request):
+        if request.url.path == "/snapshots/create":
+            requests.append(json.loads(request.content)["job_id"])
+            return httpx.Response(201, json={"id": "saved"})
+        assert request.method == "POST"
+        job_id = requests[0]
+        assert str(UUID(job_id)) == job_id
+        assert request.url.path == f"/snapshots/jobs/{job_id}/cancel"
+        requests.append(request.url.path)
+        status = first_status if len(requests) == 2 else 202
+        return httpx.Response(status, json={"message": "Not ready"})
+
+    service = ArchiveService(
+        "http://example.org",
+        api_factory=lambda *args, **kwargs: WebberAPI(
+            *args, **kwargs, transport=httpx.MockTransport(respond),
+        ),
+    )
+    try:
+        capture = service.start_archive("https://example.org/")
+        assert await capture.result() == "saved"
+        if first_status == 404:
+            assert await capture.cancel() is True
+            assert len(requests) == 3
+        else:
+            with pytest.raises(InternalServerError):
+                await capture.cancel()
+            assert len(requests) == 2
+    finally:
+        service.close()

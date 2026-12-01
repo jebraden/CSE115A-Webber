@@ -25,7 +25,18 @@ def windows(monkeypatch, tmp_path):
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(main_window, "ArchiveViewer", ViewerDouble)
     created = []
-    def make(service, **kwargs):
+    def make(service, *, create_snapshot=None, cancel_archive=None, **kwargs):
+        if create_snapshot is not None:
+            async def unavailable():
+                return False
+
+            def start_archive(url, **options):
+                return CreatedSnapshot(
+                    result=lambda: create_snapshot(url, **options),
+                    cancel=cancel_archive or unavailable,
+                )
+
+            service.start_archive = start_archive
         window = main_window.MainWindow(service, debounce_ms=10,
             settings=QSettings(str(tmp_path / f"{len(created)}.ini"), QSettings.Format.IniFormat), **kwargs)
         created.append(window)
@@ -243,16 +254,12 @@ def test_4_6_2_capture_that_finishes_before_cancel_still_shows_saved(windows):
     capture_started = asyncio.Event()
     cancel_started = asyncio.Event()
     release_cancel = asyncio.Event()
-    ids = []
-
-    async def create(url, *, job_id):
-        ids.append(job_id)
+    async def create(url):
         capture_started.set()
         await cancel_started.wait()
         return "saved-first"
 
-    async def cancel(job_id):
-        ids.append(job_id)
+    async def cancel():
         cancel_started.set()
         await release_cancel.wait()
         return False
@@ -266,7 +273,7 @@ def test_4_6_2_capture_that_finishes_before_cancel_still_shows_saved(windows):
 
     try:
         until(app, lambda: window._capture_request is None)
-        assert len(ids) == 2 and ids[0] == ids[1]
+        assert cancel_started.is_set()
         assert window.ui.captureButton.text() == "Saved"
     finally:
         release_cancel.set()

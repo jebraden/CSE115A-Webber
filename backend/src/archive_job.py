@@ -2,6 +2,7 @@
 
 import asyncio
 from threading import Lock
+from uuid import UUID
 
 
 class ArchiveJob:
@@ -22,13 +23,16 @@ class ArchiveJob:
                     loop.call_soon_threadsafe(task.cancel)
             return True
 
-    async def run(self, archive, url):
+    def run(self, capture):
+        return asyncio.run(self._run(capture))
+
+    async def _run(self, capture):
         with self._lock:
             if self._cancelled:
                 raise asyncio.CancelledError
             self._running = asyncio.get_running_loop(), asyncio.current_task()
         try:
-            return await archive(url)
+            return await capture()
         finally:
             with self._lock:
                 self._running = None
@@ -40,3 +44,28 @@ class ArchiveJob:
                 raise asyncio.CancelledError
             db.commit()
             self._committed = True
+
+
+class ArchiveJobs:
+    """Track active jobs for one backend app."""
+
+    def __init__(self):
+        self._lock = Lock()
+        self._jobs: dict[UUID, ArchiveJob] = {}
+
+    def register(self, job_id: UUID) -> ArchiveJob | None:
+        with self._lock:
+            if job_id in self._jobs:
+                return None
+            job = ArchiveJob()
+            self._jobs[job_id] = job
+            return job
+
+    def remove(self, job_id: UUID):
+        with self._lock:
+            del self._jobs[job_id]
+
+    def cancel(self, job_id: UUID) -> bool:
+        with self._lock:
+            job = self._jobs.get(job_id)
+        return job is not None and job.cancel()

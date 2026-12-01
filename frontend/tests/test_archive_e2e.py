@@ -112,8 +112,6 @@ def test_4_6_2_cancel_capture_then_save_and_reopen_offline(tmp_path, monkeypatch
         )
         window = MainWindow(
             service,
-            create_snapshot=service.create_snapshot,
-            cancel_archive=service.cancel_archive,
             debounce_ms=10,
             settings=QSettings(
                 str(tmp_path / "settings.ini"), QSettings.Format.IniFormat
@@ -180,7 +178,7 @@ def test_4_6_2_cancel_capture_then_save_and_reopen_offline(tmp_path, monkeypatch
                 assert not any(path.is_dir() for path in (tmp_path / "archives").iterdir())
                 release_response.set()
 
-            # A successful archive after both cancellations proves the write lock is released.
+            # A successful archive after both cancellations proves capture can continue after cleanup.
             window.ui.crawlEnabledCheck.setChecked(False)
             window.ui.urlInput.setText(origin_url)
             before = len(ticks)

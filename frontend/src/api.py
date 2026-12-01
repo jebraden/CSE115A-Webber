@@ -226,6 +226,14 @@ class BadRequestError(APIError, code=400):
         return self.message
 
 
+class ArchiveCancelledError(APIError, code=409):
+    def __init__(self, json_body: Any):
+        self.message = json_body["message"]
+
+    def __str__(self) -> str:
+        return self.message
+
+
 ###########################
 # Endpoint specific types #
 ###########################

@@ -54,8 +54,8 @@
       {
           // (string) URL to archive (fully qualified)
           "url": "https://www.example.com/path/to/file?param1=val&param2=val",
-          // (string, optional) Client-generated UUID for cancellation
-          "job_id": "...",
+          // (string, optional) Client-generated UUID (RFC 9562 hex-and-dash format)
+          "job_id": "58c2e179-6e3f-42c4-9dc3-0f2205277149",
           // (object) Some extra options
           // TODO To start, the UI can probably just have a basic list form
           // for testing, but in the future we might want a cleaner UI for
@@ -108,14 +108,16 @@
       }
     #+end_src
 *** Error Responses
-    In addition to the global errors, 409 means the job was cancelled and
-    the partial archive discarded.
+    A malformed job ID returns 400. A 409 means the job was cancelled and
+    its database transaction was rolled back. The response message reports
+    any failure to remove partial files.
 
 ** POST =/snapshots/jobs/{JOB_ID}/cancel=
    Request cancellation of an active save using its client-generated UUID.
    Send no request body. A 202 response means the request was accepted.
-   Wait for the original save's 409 response to confirm cleanup is complete.
-   A 404 means the job is not active.
+   Wait for the original save response to confirm the outcome. A malformed
+   job ID returns 400. A 404 means the job is not active, including when
+   the save request has not registered the ID yet.
 
 ** DELETE =/snapshots/{SNAPSHOT_ID}=
    Delete the snapshot =SNAPSHOT_ID=.
