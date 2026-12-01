@@ -672,7 +672,7 @@ class TestSearchFiles:
 
 class TestExportArchive:
 
-    ENDPOINT = "/api/snapshots/export"
+    ENDPOINT = "/api/snapshots/archive"
 
     @pytest.fixture
     def api(self):

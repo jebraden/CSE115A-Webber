@@ -722,7 +722,7 @@ class WebberAPI:
         return match.group(1)
 
     async def export_archive(self, export_options="ALL") -> ExportArchiveResponse:
-        """ Make a request to the /snapshots/export endpoint
+        """ Make a request to the /snapshots/archive endpoint
         Arguments: 
         -- export_options: either 'ALL' or a snapshot ID. Determines what snapshots will be in our returned export. 'ALL' also includes a DB backup.
         
@@ -730,7 +730,7 @@ class WebberAPI:
         """
         resp = await self._request(
             "POST",
-            "/snapshots/export",
+            "/snapshots/archive",
             ContentType.JSON,
             {"archive": export_options},
         )
