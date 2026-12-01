@@ -12,6 +12,7 @@ def gui_asyncio_loop(request):
         "test_central_integration",
         "test_bookmark_sidebar",
         "test_bookmark_navigation",
+        "test_bookmark_dialogs",
     }:
         yield
         return

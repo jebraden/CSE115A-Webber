@@ -95,8 +95,10 @@ class NewBookmarkDialog(QDialog):
         layout.addWidget(buttons)
 
         # Update file radio state when snapshot radio is selected
+        # Capture file_radio directly to avoid circular reference through self
+        file_radio = self.file_radio
         self.snapshot_radio.toggled.connect(
-            lambda checked: self.file_radio.setEnabled(not checked)
+            lambda checked: file_radio.setEnabled(not checked)
         )
 
     def get_name(self) -> str:

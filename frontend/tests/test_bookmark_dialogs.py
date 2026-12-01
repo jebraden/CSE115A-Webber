@@ -1,7 +1,7 @@
 """Tests for bookmark dialog widgets: NewBookmarkDialog and RenameBookmarkDialog."""
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QCoreApplication, QEvent
 from PySide6.QtWidgets import QApplication, QLineEdit, QRadioButton, QDialog
 
 from frontend.src.bookmarks.bookmark_dialogs import (
@@ -14,7 +14,9 @@ from frontend.src.archive_service import Bookmark
 
 @pytest.fixture(scope="session")
 def app():
-    return QApplication.instance() or QApplication([])
+    app = QApplication.instance() or QApplication([])
+    yield
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
 class TestNewBookmarkDialog:
