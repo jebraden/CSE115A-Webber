@@ -23,16 +23,17 @@ class ArchiveJob:
                     loop.call_soon_threadsafe(task.cancel)
             return True
 
-    def run(self, capture):
-        return asyncio.run(self._run(capture))
+    def run(self, capture_page):
+        """Run a no-argument callable that returns the page capture coroutine."""
+        return asyncio.run(self._run(capture_page))
 
-    async def _run(self, capture):
+    async def _run(self, capture_page):
         with self._lock:
             if self._cancelled:
                 raise asyncio.CancelledError
             self._running = asyncio.get_running_loop(), asyncio.current_task()
         try:
-            return await capture()
+            return await capture_page()
         finally:
             with self._lock:
                 self._running = None

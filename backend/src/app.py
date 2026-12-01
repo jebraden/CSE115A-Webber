@@ -76,7 +76,7 @@ def create_app(
             body, status = manager.create_snapshot(request)
         return jsonify(body), status
 
-    @app.route("/snapshots/jobs/<job_id>/cancel", methods=["POST"])
+    @app.route("/snapshots/jobs/<string:job_id>/cancel", methods=["POST"])
     def cancel_archive(job_id):
         # This endpoint only signals the running job, so it needs no DB connection.
         manager = RequestManager(DB_PATH, archive_jobs=archive_jobs)
