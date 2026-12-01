@@ -74,8 +74,6 @@ def main(argv=None):
     try:
         QtAsyncio.run(start(), handle_sigint=True)
     finally:
-        if window is not None:
-            window.close()
         if backend is not None:
             asyncio.run(backend.aclose())
     return 0
