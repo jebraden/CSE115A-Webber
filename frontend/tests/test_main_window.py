@@ -420,6 +420,7 @@ def test_export_button_clicked(window, monkeypatch):
     )
 
 def test_open_file_browser_dialog_disable_button(window, monkeypatch):
+    window._perform_export_task = Mock()
     monkeypatch.setattr(
         main_window.QFileDialog,
         "getExistingDirectory",

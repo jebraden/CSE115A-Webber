@@ -38,7 +38,7 @@ from PySide6.QtWidgets import (
 )
 
 from .archive_viewer import ArchiveViewer
-from .archive_service import ArchiveService, ArchiveDocument
+from .archive_service import ArchiveServiceBase, ArchiveDocument
 from .themes import stylesheet_for
 from .viewing import DEFAULTS, normalize_preferences
 from .integration_errors import error_text, snapshot_id
@@ -115,7 +115,7 @@ class MainWindow(QMainWindow):
 
     def __init__(
         self,
-        service: ArchiveService,
+        service: ArchiveServiceBase,
         *,
         demo=False,
         settings=None,
@@ -555,7 +555,9 @@ class MainWindow(QMainWindow):
             return
         self._cancel_request = None
         self.ui.cancelCaptureButton.setEnabled(True)
-        self.ui.captureStatus.setText("Could not confirm cancellation. Save still pending.")
+        self.ui.captureStatus.setText(
+            "Could not confirm cancellation. Save still pending."
+        )
 
     def _finish_capture(self):
         self._capture_request = None
@@ -581,7 +583,9 @@ class MainWindow(QMainWindow):
         self.ui.captureButton.setEnabled(True)
         if isinstance(failure, ArchiveCancelledError):
             self.ui.captureButton.setText("Save page")
-            self.ui.captureStatus.setText(error_text(failure) + " URL and options kept.")
+            self.ui.captureStatus.setText(
+                error_text(failure) + " URL and options kept."
+            )
         else:
             self.ui.captureButton.setText("Retry")
             self.ui.captureStatus.setText(error_text(failure) + " URL kept.")
@@ -977,7 +981,6 @@ class MainWindow(QMainWindow):
             window.close()
         super().closeEvent(event)
 
-
     def export_button_control(self, enabled: bool):
         self.exportButton.setEnabled(enabled)
         self.exportSnapButton.setEnabled(enabled)
@@ -986,7 +989,7 @@ class MainWindow(QMainWindow):
         state = self._tabs.get(self._active_tab_id)
 
         if state is None or not state["available"]:
-             return None
+            return None
 
         snapshot = state["snapshot"]
 
@@ -995,25 +998,21 @@ class MainWindow(QMainWindow):
 
         return snapshot.id
 
-
     def open_file_browser_dialog(self, option: str):
         if not option:
             QMessageBox.critical(
                 self,
                 "Unable to Export!",
-                "You cannot export a specific snapshot with no snapshot in view!"
+                "You cannot export a specific snapshot with no snapshot in view!",
             )
             return
 
         directory = QFileDialog.getExistingDirectory(
-                self, 
-                "Select a Directory to export to", 
-                ""
+            self, "Select a Directory to export to", ""
         )
         if directory:
             self.export_button_control(False)
             self._perform_export_task(directory, option)
-            
 
     def _perform_export_task(self, destination: str, option: str):
         task = asyncio.create_task(
@@ -1029,16 +1028,16 @@ class MainWindow(QMainWindow):
                 return
             if task.exception() is not None:
                 QMessageBox.critical(
-                    self, 
-                    "Export task failed!", 
-                    "An error occured exporting the archive."
+                    self,
+                    "Export task failed!",
+                    "An error occured exporting the archive.",
                 )
             else:
                 final_name = task.result()
                 QMessageBox.information(
-                    self, 
-                    "Export Complete", 
-                    f"Archive exported to {final_name}"
+                    self,
+                    "Export Complete",
+                    f"Archive exported to {final_name}",
                 )
         finally:
             self.export_button_control(True)
