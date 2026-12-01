@@ -5,6 +5,7 @@ import re
 
 import httpx
 import pytest
+import os
 
 from frontend.src.api import APIError, Timespec, InternalServerError, WebberAPI
 from frontend.src.archive_service import ArchiveService
@@ -85,5 +86,49 @@ async def test_4_6_1_crawl_options_reach_shared_api_request(crawl):
         if crawl is not None:
             expected["crawl"] = crawl
         assert requests == [expected]
+    finally:
+        service.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("options", ["ALL", "snap-1"])
+async def test_export_archive(options, tmp_path):
+    requests = []
+    filename = "archive.zip"
+    file_dat = b"data"
+
+    def respond(request):
+        requests.append(request)
+        return httpx.Response(
+            200,
+            headers={
+                "Content-Disposition": f"attachment; filename={filename}"
+            },
+            content=file_dat
+        )
+
+    service = ArchiveService(
+        "http://example.org",
+        api_factory=lambda *args, **kwargs: WebberAPI(
+            *args, 
+            **kwargs, 
+            transport=httpx.MockTransport(respond),
+        ),
+    )
+    try:
+        result = await service.export_archive(
+            options,
+            str(tmp_path)
+        )
+        
+        expected_path = os.path.join(str(tmp_path), filename)
+
+        assert result == expected_path
+        assert os.path.isfile(expected_path)
+        
+        with open(expected_path, "rb") as exported:
+            assert exported.read() == file_dat
+
+        assert len(requests) == 1
     finally:
         service.close()
