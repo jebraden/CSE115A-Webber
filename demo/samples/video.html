@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Offline Video Sample</title>
+  <link rel="stylesheet" href="sample.css">
+  <style>
+    video { display: block; width: min(100%, 32rem); background: #151719; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Offline Video Sample</h1>
+    <p>Choose a format, then press Play and Pause to check the timer.</p>
+    <p>
+      <label for="format">Video format</label>
+      <select id="format">
+        <option value="video-sample.webm">WebM (VP9)</option>
+        <option value="video-sample.mp4">MP4 (H.264)</option>
+      </select>
+    </p>
+    <video controls muted playsinline preload="metadata" src="video-sample.webm"></video>
+    <p id="status" role="status">Loading video…</p>
+    <button type="button">Simulate a missing video</button>
+  </main>
+  <script>
+    const clip = document.querySelector('video');
+    const status = document.getElementById('status');
+    const toggle = document.querySelector('button');
+    const format = document.getElementById('format');
+    let missing = false;
+
+    function updateStatus() {
+      if (clip.error) {
+        status.textContent = 'Media error ' + clip.error.code + '. This page is still responsive.';
+      } else if (Number.isFinite(clip.duration)) {
+        const state = clip.ended ? 'Ended' : clip.paused ? 'Paused' : 'Playing';
+        status.textContent = state + ' • ' + clip.currentTime.toFixed(1) + ' / ' + clip.duration.toFixed(1) + ' s';
+      } else {
+        status.textContent = 'Loading video…';
+      }
+    }
+
+    for (const event of ['loadedmetadata', 'play', 'pause', 'timeupdate', 'ended', 'error', 'emptied']) {
+      clip.addEventListener(event, updateStatus);
+    }
+
+    function loadSelectedVideo() {
+      const source = format.value;
+      clip.src = missing ? 'missing-' + source : source;
+      toggle.textContent = missing ? 'Restore the video' : 'Simulate a missing video';
+      clip.load();
+      updateStatus();
+    }
+
+    format.addEventListener('change', () => {
+      missing = false;
+      loadSelectedVideo();
+    });
+    toggle.addEventListener('click', () => {
+      missing = !missing;
+      loadSelectedVideo();
+    });
+  </script>
+</body>
+</html>

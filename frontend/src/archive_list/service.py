@@ -57,6 +57,12 @@ UI_DEMO_SNAPSHOTS = tuple(
     Snapshot("sample-gallery", "https://gallery.example/small-collections", datetime(2026, 10, 28, 17, 0, tzinfo=timezone.utc), local_path=_DEMO / "samples/gallery.html"),
     Snapshot("sample-night", "https://journal.example/after-hours", datetime(2026, 10, 27, 22, 30, tzinfo=timezone.utc), local_path=_DEMO / "samples/night.html"),
     Snapshot("sample-minimal", "https://plain.example/test-page", datetime(2026, 10, 26, 16, 0, tzinfo=timezone.utc), local_path=_DEMO / "samples/minimal.html"),
+    Snapshot(
+        "sample-video",
+        "https://media.example/offline-video",
+        datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc),
+        local_path=_DEMO / "samples/video.html",
+    ),
 )
 
 

@@ -160,7 +160,7 @@ def test_all_ui_demo_snapshots_have_local_html_and_assets():
                     if not url.scheme and url.path:
                         assert (self.base / unquote(url.path)).is_file(), value
 
-    assert len(UI_DEMO_SNAPSHOTS) == 9
+    assert len(UI_DEMO_SNAPSHOTS) == 10
     for snapshot in UI_DEMO_SNAPSHOTS:
         assert snapshot.local_path.is_file()
         parser = LocalAssets()
