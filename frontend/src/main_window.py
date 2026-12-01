@@ -770,6 +770,8 @@ class MainWindow(QMainWindow):
         if self._closed or request_id != self._bookmark_nav_request:
             return
         self._bookmark_nav_request = None
+        if snapshot_id not in self._tabs:
+            return
         state = self._tabs[snapshot_id]
         state["document"] = document
         state["available"] = True
@@ -850,6 +852,10 @@ class MainWindow(QMainWindow):
     ) -> str:
         """Find the file matching the URL and create the bookmark."""
         files = await self._service.list_files(snapshot_id)
+
+        # Strip fragment from URL for matching (fragments are client-side only)
+        url_parts = urlsplit(url)
+        url = url_parts._replace(fragment="").geturl()
 
         # Match URL to file (accounting for base_url prefix)
         base_url = self._service.base_url
