@@ -68,7 +68,8 @@ def test_capture_error_keeps_input_and_retry_refreshes_real_service(windows):
         )
         return CreatedSnapshot(id="saved")
 
-    window = make(service, create_snapshot=create)
+    service.create_snapshot = create
+    window = make(service)
     until(app, lambda: window._search_request is None)
     window.ui.urlInput.setText("ucsc.edu")
     window.request_capture()
@@ -155,7 +156,9 @@ def test_capture_does_not_report_success_without_an_id(windows, result):
     async def create(url):
         return result
 
-    window = make(MockArchiveService([]), create_snapshot=create)
+    service = MockArchiveService([])
+    service.create_snapshot = create
+    window = make(service)
     until(app, lambda: window._search_request is None)
     window.ui.urlInput.setText("https://example.org/")
     window.request_capture()
@@ -236,7 +239,9 @@ def test_4_6_1_capture_options_survive_failure_and_allow_same_url_resave(
             raise BadRequestError('{"message":"Capture failed"}')
         return "saved"
 
-    window = make(MockArchiveService([]), create_snapshot=create)
+    service = MockArchiveService([])
+    service.create_snapshot = create
+    window = make(service)
     ui = window.ui
     ui.savePageButton.click()
     ui.captureOptionsButton.click()

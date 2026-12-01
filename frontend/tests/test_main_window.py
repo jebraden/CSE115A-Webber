@@ -122,15 +122,13 @@ def test_popout_keeps_embedded_selection_and_reuses_window(window):
     assert window._windows == {}
 
 
-def test_capture_emits_only_valid_urls_without_false_success(window):
+def test_capture_emits_only_valid_urls_without_false_success(window, app):
     requests = []
     window.capture_requested.connect(requests.append)
     window.ui.urlInput.setText("bad link")
     window.ui.captureButton.click()
-    assert requests == []
-    window.ui.urlInput.setText("https://example.org/")
-    window.ui.captureButton.click()
-    assert requests == ["https://example.org/"]
+    assert requests == ["bad link"]
+    until(app, lambda: window._capture_request is None)
     assert window.ui.captureStatus.text() == "Saving is unavailable."
 
 

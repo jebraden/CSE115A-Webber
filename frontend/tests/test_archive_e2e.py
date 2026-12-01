@@ -84,7 +84,6 @@ def test_2_2_1_capture_search_offline_view_and_restart(tmp_path, monkeypatch):
             service = ArchiveService(backend.base_url)
             window = MainWindow(
                 service,
-                create_snapshot=service.create_snapshot,
                 debounce_ms=10,
                 settings=QSettings(
                     str(tmp_path / "settings.ini"), QSettings.Format.IniFormat

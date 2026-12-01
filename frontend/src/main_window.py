@@ -116,7 +116,6 @@ class MainWindow(QMainWindow):
         *,
         demo=False,
         settings=None,
-        create_snapshot=None,
         debounce_ms=200,
     ):
         super().__init__()
@@ -124,7 +123,6 @@ class MainWindow(QMainWindow):
             settings if settings is not None else QSettings("Webber", "Webber")
         )
         self._service = service
-        self._create_snapshot = create_snapshot
         self._closed = False
         self._search_request = self._capture_request = None
         self._bookmark_search_request = None
@@ -470,15 +468,6 @@ class MainWindow(QMainWindow):
             self.ui.captureButton.setText("Save page")
             self.ui.captureButton.setEnabled(True)
 
-    @staticmethod
-    def _is_valid_capture_url(url):
-        """Return True if url is an http(s) URL with a hostname."""
-        try:
-            parts = urlsplit(url)
-            return parts.scheme.lower() in ("http", "https") and parts.hostname
-        except ValueError:
-            return False
-
     def request_capture(self):
         if (
             self._closed
@@ -488,15 +477,6 @@ class MainWindow(QMainWindow):
             return
         url = self.ui.urlInput.text().strip()
         if not url:
-            return
-        if self._create_snapshot is None:
-            # Keep the Designer/demo seam explicit; demo saves never pretend
-            # to persist a webpage.
-            if not self._is_valid_capture_url(url):
-                self.ui.captureStatus.setText("Invalid URL.")
-                return
-            self.capture_requested.emit(url)
-            self.ui.captureStatus.setText("Saving is unavailable.")
             return
         options = {}
         if self.ui.crawlEnabledCheck.isChecked():
@@ -519,7 +499,7 @@ class MainWindow(QMainWindow):
         )
 
     async def _capture_operation(self, url, options):
-        result = await self._create_snapshot(url, **options)
+        result = await self._service.create_snapshot(url, **options)
         return snapshot_id(result)
 
     def _capture_result(self, request_id, value):
@@ -542,8 +522,12 @@ class MainWindow(QMainWindow):
         self.ui.urlInput.setEnabled(True)
         self.ui.captureOptionsPanel.setEnabled(True)
         self.ui.captureButton.setEnabled(True)
-        self.ui.captureButton.setText("Retry")
-        self.ui.captureStatus.setText(error_text(failure) + " URL kept.")
+        if isinstance(failure, NotImplementedError):
+            self.ui.captureButton.setText("Save page")
+            self.ui.captureStatus.setText("Saving is unavailable.")
+        else:
+            self.ui.captureButton.setText("Retry")
+            self.ui.captureStatus.setText(error_text(failure) + " URL kept.")
         self.ui.urlInput.setFocus()
         logger.debug("Archive request failed", exc_info=failure)
 

@@ -1,166 +1,25 @@
-"""Archive service adapter for the shared WebberAPI.
+"""Archive service that adapts the WebberAPI to the UI contract.
 
-This module provides the Snapshot dataclass, the ArchiveService that talks to
-the backend, and a MockArchiveService for demo mode and testing.
+Handles network communication with the Webber backend, converting API responses
+into Snapshot and ArchiveDocument objects.
 """
 
 import asyncio
 import re
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
 from datetime import datetime, timezone
-from pathlib import Path
-from typing import Optional, Sequence
+from typing import Optional
 from urllib.parse import urlsplit
 
 import httpx
 
-from .api import APIError, WebberAPI
-from .integration_errors import InvalidArchiveResponse
+from ..api import APIError, WebberAPI
+from ..integration_errors import InvalidArchiveResponse
+from .base import ArchiveServiceBase
+from .models import Snapshot, ArchiveDocument
 
 
-@dataclass(frozen=True)
-class Snapshot:
-    """A snapshot of an archived webpage.
-
-    Attributes:
-        id: Unique identifier for this snapshot
-        url: The URL that was archived
-        archived_at: When the snapshot was taken (timezone-aware)
-        local_path: Optional local HTML file path for offline demo mode
-    """
-
-    id: str
-    url: str
-    archived_at: datetime
-    local_path: Optional[Path] = None
-
-
-@dataclass(frozen=True)
-class ArchiveDocument:
-    source: str
-    local_path: Path | None = None
-    url: str | None = None
-
-
-# Locate bundled sample HTML relative to this file
-_DEMO_ROOT = Path(__file__).resolve().parents[2] / "demo"
-
-# Handcrafted demo snapshots for UI development and testing
-DEMO_SNAPSHOTS: tuple[Snapshot, ...] = (
-    Snapshot(
-        "demo-001",
-        "https://www.ucsc.edu/",
-        datetime(2026, 10, 14, 16, 30, tzinfo=timezone.utc),
-    ),
-    Snapshot(
-        "demo-002",
-        "https://docs.python.org/3/",
-        datetime(2026, 10, 15, 9, 15, tzinfo=timezone.utc),
-    ),
-    Snapshot(
-        "demo-003",
-        "https://www.ucsc.edu/",
-        datetime(2026, 10, 16, 10, 0, tzinfo=timezone.utc),
-    ),
-    Snapshot(
-        "demo-004",
-        "https://example.org/articles/web-archives",
-        datetime(2026, 10, 16, 12, 45, tzinfo=timezone.utc),
-        local_path=_DEMO_ROOT / "test2.html",
-    ),
-)
-
-# Extended demo set with local HTML files for the central UI
-UI_DEMO_SNAPSHOTS: tuple[Snapshot, ...] = tuple(
-    Snapshot(
-        s.id,
-        s.url,
-        s.archived_at,
-        s.local_path or _DEMO_ROOT / "samples" / filename,
-    )
-    for s, filename in zip(
-        DEMO_SNAPSHOTS,
-        ("article.html", "reference.html", "gallery.html", "article.html"),
-    )
-) + (
-    Snapshot(
-        "sample-article",
-        "https://garden.example/field-notes",
-        datetime(2026, 10, 30, 19, 30, tzinfo=timezone.utc),
-        local_path=_DEMO_ROOT / "samples/article.html",
-    ),
-    Snapshot(
-        "sample-reference",
-        "https://reference.example/archive-anatomy",
-        datetime(2026, 10, 29, 18, 15, tzinfo=timezone.utc),
-        local_path=_DEMO_ROOT / "samples/reference.html",
-    ),
-    Snapshot(
-        "sample-gallery",
-        "https://gallery.example/small-collections",
-        datetime(2026, 10, 28, 17, 0, tzinfo=timezone.utc),
-        local_path=_DEMO_ROOT / "samples/gallery.html",
-    ),
-    Snapshot(
-        "sample-night",
-        "https://journal.example/after-hours",
-        datetime(2026, 10, 27, 22, 30, tzinfo=timezone.utc),
-        local_path=_DEMO_ROOT / "samples/night.html",
-    ),
-    Snapshot(
-        "sample-minimal",
-        "https://plain.example/test-page",
-        datetime(2026, 10, 26, 16, 0, tzinfo=timezone.utc),
-        local_path=_DEMO_ROOT / "samples/minimal.html",
-    ),
-)
-
-
-class MockArchiveService:
-    """In-memory archive service for demo mode and testing.
-
-    Provides async search_snapshots that filters the in-memory
-    snapshot list by URL substring match (case-insensitive).
-    """
-
-    def __init__(self, snapshots: Optional[Sequence[Snapshot]] = None):
-        self._snapshots = (
-            tuple(snapshots) if snapshots is not None else DEMO_SNAPSHOTS
-        )
-
-    async def search_snapshots(self, query: str) -> list[Snapshot]:
-        """Return snapshots matching the query, newest first.
-
-        Matching is case-insensitive substring search on the URL.
-        Blank query returns all snapshots.
-        """
-        needle = query.strip().casefold()
-        matches = [s for s in self._snapshots if needle in s.url.casefold()]
-        return sorted(matches, key=lambda s: s.archived_at, reverse=True)
-
-    async def load_archive(self, snapshot: Snapshot) -> ArchiveDocument:
-        """Load archived HTML from the snapshot's local path.
-
-        Args:
-            snapshot: The snapshot to load (must have local_path set)
-
-        Returns:
-            ArchiveDocument with the HTML source and local path
-
-        Raises:
-            FileNotFoundError: If snapshot.local_path is None or file doesn't exist
-        """
-        if snapshot.local_path is None:
-            raise FileNotFoundError("This snapshot has no saved HTML file.")
-        path = Path(snapshot.local_path).resolve()
-        source = await asyncio.to_thread(
-            path.read_text, encoding="utf-8", errors="replace"
-        )
-        return ArchiveDocument(source, local_path=path)
-
-
-class ArchiveService:
+class ArchiveService(ArchiveServiceBase):
     """Archive service that adapts the WebberAPI to the UI contract.
 
     Handles network communication with the Webber backend, converting API
