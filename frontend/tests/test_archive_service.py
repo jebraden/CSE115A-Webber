@@ -20,6 +20,7 @@ from frontend.src.archive_service import (
     ArchiveService,
     ArchiveDocument,
     FileInfo,
+    InvalidArchiveResponse,
 )
 from frontend.src.integration_errors import error_text
 
@@ -175,7 +176,7 @@ async def test_get_snapshot_by_id_invalid_response():
     service = ArchiveService(
         "http://example.org", api_factory=lambda url, **kw: API()  # type: ignore[arg-type]
     )
-    with pytest.raises(Exception):
+    with pytest.raises(InvalidArchiveResponse):
         await service.get_snapshot_by_id("snap-789")
 
 

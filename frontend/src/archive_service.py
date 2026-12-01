@@ -193,6 +193,10 @@ class MockArchiveService:
         for bookmark in initial_bookmarks:
             self._bookmarks[bookmark.id] = bookmark
         self._bookmark_counter = len(self._bookmarks)
+        # File support for navigation tests
+        self._files: dict[str, FileInfo] = {}
+        self._file_contents: dict[str, str] = {}
+        self._file_counter = 0
 
     async def search_bookmarks(self, query: str) -> list[Bookmark]:
         """Return bookmarks matching the query, sorted by name.
@@ -358,6 +362,39 @@ class MockArchiveService:
                 return snapshot
         raise FileNotFoundError(f"Snapshot not found: {snapshot_id}")
 
+    def add_file(
+        self,
+        snapshot_id: str,
+        url: str,
+        content: str,
+        *,
+        filename: Optional[str] = None,
+    ) -> str:
+        """Add a file to the mock service for testing.
+
+        Args:
+            snapshot_id: The parent snapshot ID
+            url: The file URL path
+            content: The file content
+            filename: Optional filename (derived from URL if not provided)
+
+        Returns:
+            The file ID
+        """
+        self._file_counter += 1
+        file_id = f"file-{self._file_counter:03d}"
+        if filename is None:
+            filename = url.rstrip("/").rsplit("/", 1)[-1] or file_id
+        info = FileInfo(
+            id=file_id,
+            snapshot_id=snapshot_id,
+            url=url,
+            filename=filename,
+        )
+        self._files[file_id] = info
+        self._file_contents[file_id] = content
+        return file_id
+
     async def get_file_info(self, file_id: str) -> FileInfo:
         """Get information about a specific file.
 
@@ -368,12 +405,11 @@ class MockArchiveService:
             FileInfo with metadata including parent snapshot ID
 
         Raises:
-            NotImplementedError: Mock service does not support file bookmarks
+            FileNotFoundError: If the file does not exist
         """
-        raise NotImplementedError(
-            "Mock service does not support file bookmarks. "
-            "This is a demo feature requiring a real backend."
-        )
+        if file_id not in self._files:
+            raise FileNotFoundError(f"File not found: {file_id}")
+        return self._files[file_id]
 
     async def load_file(self, file_id: str) -> ArchiveDocument:
         """Load the content of a specific file.
@@ -385,11 +421,15 @@ class MockArchiveService:
             ArchiveDocument with the file content
 
         Raises:
-            NotImplementedError: Mock service does not support file bookmarks
+            FileNotFoundError: If the file does not exist
         """
-        raise NotImplementedError(
-            "Mock service does not support file bookmarks. "
-            "This is a demo feature requiring a real backend."
+        if file_id not in self._files:
+            raise FileNotFoundError(f"File not found: {file_id}")
+        content = self._file_contents[file_id]
+        info = self._files[file_id]
+        return ArchiveDocument(
+            content,
+            url=info.url,
         )
 
     async def list_files(self, snapshot_id: str) -> list[FileInfo]:
@@ -400,14 +440,12 @@ class MockArchiveService:
 
         Returns:
             List of FileInfo objects
-
-        Raises:
-            NotImplementedError: Mock service does not support file listing
         """
-        raise NotImplementedError(
-            "Mock service does not support file listing. "
-            "This is a demo feature requiring a real backend."
-        )
+        return [
+            info
+            for info in self._files.values()
+            if info.snapshot_id == snapshot_id
+        ]
 
 
 class ArchiveService:

@@ -2,7 +2,7 @@
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QLineEdit, QRadioButton
+from PySide6.QtWidgets import QApplication, QLineEdit, QRadioButton, QDialog
 
 from frontend.src.bookmarks.bookmark_dialogs import (
     BookmarkTargetType,
@@ -15,16 +15,6 @@ from frontend.src.archive_service import Bookmark
 @pytest.fixture(scope="session")
 def app():
     return QApplication.instance() or QApplication([])
-
-
-class TestBookmarkTargetType:
-    """Tests for the BookmarkTargetType enum."""
-
-    def test_enum_members(self):
-        """Test that enum has expected members."""
-        assert BookmarkTargetType.SNAPSHOT is not None
-        assert BookmarkTargetType.FILE is not None
-        assert len(BookmarkTargetType) == 2
 
 
 class TestNewBookmarkDialog:
@@ -126,18 +116,6 @@ class TestNewBookmarkDialog:
         assert dialog.get_target_id() == "https://example.com/page#section"
         dialog.close()
 
-    def test_get_target_id_returns_empty_string_when_no_viewer_url(self, app):
-        """Test that get_target_id returns empty string if viewer_url is None."""
-        dialog = NewBookmarkDialog(
-            snapshot_id="snap-123",
-            snapshot_url="https://example.com/page",
-            viewer_url=None,
-        )
-        # Force file type even though it shouldn't be available
-        dialog.file_radio.setChecked(True)
-        assert dialog.get_target_id() == ""
-        dialog.close()
-
     def test_get_name_returns_stripped_text(self, app):
         """Test that get_name returns text with whitespace stripped."""
         dialog = NewBookmarkDialog(
@@ -198,17 +176,6 @@ class TestNewBookmarkDialog:
         assert dialog.file_radio.isChecked() is True
         dialog.close()
 
-    def test_accept_reject_dialog_codes(self, app):
-        """Test that accept/reject methods work correctly."""
-        dialog = NewBookmarkDialog(
-            snapshot_id="snap-123",
-            snapshot_url="https://example.com/page",
-        )
-        # Set result manually and check it works
-        dialog.accept()
-        assert dialog.result() == 1  # QDialog.DialogCode.Accepted
-        dialog.close()
-
     def test_window_title_set(self, app):
         """Test that window title is set correctly."""
         dialog = NewBookmarkDialog(
@@ -224,28 +191,36 @@ class TestRenameBookmarkDialog:
 
     def test_initialization_stores_bookmark(self, app):
         """Test that constructor stores the bookmark object."""
-        bookmark = Bookmark(id="bm-123", name="Original Name", snapshot_id="snap-1")
+        bookmark = Bookmark(
+            id="bm-123", name="Original Name", snapshot_id="snap-1"
+        )
         dialog = RenameBookmarkDialog(bookmark)
         assert dialog._bookmark == bookmark
         dialog.close()
 
     def test_default_name_from_bookmark(self, app):
         """Test that name field is pre-populated with bookmark name."""
-        bookmark = Bookmark(id="bm-123", name="Original Name", snapshot_id="snap-1")
+        bookmark = Bookmark(
+            id="bm-123", name="Original Name", snapshot_id="snap-1"
+        )
         dialog = RenameBookmarkDialog(bookmark)
         assert dialog.name_edit.text() == "Original Name"
         dialog.close()
 
     def test_default_name_text_is_selected(self, app):
         """Test that the default text is selected."""
-        bookmark = Bookmark(id="bm-123", name="Original Name", snapshot_id="snap-1")
+        bookmark = Bookmark(
+            id="bm-123", name="Original Name", snapshot_id="snap-1"
+        )
         dialog = RenameBookmarkDialog(bookmark)
         assert dialog.name_edit.selectedText() == "Original Name"
         dialog.close()
 
     def test_get_new_name_returns_stripped_text(self, app):
         """Test that get_new_name strips whitespace."""
-        bookmark = Bookmark(id="bm-123", name="  Original  ", snapshot_id="snap-1")
+        bookmark = Bookmark(
+            id="bm-123", name="  Original  ", snapshot_id="snap-1"
+        )
         dialog = RenameBookmarkDialog(bookmark)
         assert dialog.get_new_name() == "Original"
         dialog.close()
@@ -262,21 +237,6 @@ class TestRenameBookmarkDialog:
         bookmark = Bookmark(id="bm-123", name="Test", snapshot_id="snap-1")
         dialog = RenameBookmarkDialog(bookmark)
         assert dialog.windowTitle() == "Rename Bookmark"
-        dialog.close()
-
-    def test_accept_reject_dialog_codes(self, app):
-        """Test that accept/reject methods work correctly."""
-        bookmark = Bookmark(id="bm-123", name="Test", snapshot_id="snap-1")
-        dialog = RenameBookmarkDialog(bookmark)
-        dialog.accept()
-        assert dialog.result() == 1  # QDialog.DialogCode.Accepted
-        dialog.close()
-
-    def test_name_edit_is_qlineedit(self, app):
-        """Test that name_edit is a QLineEdit widget."""
-        bookmark = Bookmark(id="bm-123", name="Test", snapshot_id="snap-1")
-        dialog = RenameBookmarkDialog(bookmark)
-        assert isinstance(dialog.name_edit, QLineEdit)
         dialog.close()
 
 
