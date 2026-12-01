@@ -8,6 +8,7 @@ import os.path
 import asyncio
 import hashlib
 import sqlite3
+import shutil
 import logging
 import httpx
 
@@ -89,13 +90,20 @@ class PageScraper:
         hyperlink_rules=None,
         snapshot_url=None,
         depth=0,
+        defer_commit: bool = False,
+        video_recovery_attempts: set[str] | None = None,
     ):
 
         self.saved_urls = set()
-        self.video_recovery_attempts: set[str] = set()
+        self.video_recovery_attempts = (
+            set() if video_recovery_attempts is None else video_recovery_attempts
+        )
         self.saved_resources = dict()
         self.style_sheets = set()
         self.req_metadata = dict()
+        self.tasks = []
+        self.snap_id: str | None = None
+        self.defer_commit = defer_commit
         self.working = False
         self.debug = debug
         self.db = db_conn
@@ -156,11 +164,9 @@ class PageScraper:
         }
 
     def handle_requests(self, request):
-        parsed = urlparse(request.url)
-
-        self.req_metadata[id(request)] = asyncio.create_task(
-            self.collect_req_metadata(request)
-        )
+        task = asyncio.create_task(self.collect_req_metadata(request))
+        self.req_metadata[id(request)] = task
+        self.tasks.append(task)
 
     def on_response(self, response):
         task = asyncio.create_task(
@@ -446,6 +452,7 @@ class PageScraper:
             return None
         self.working = True
         self.tasks = []
+        self.req_metadata.clear()
         self.saved_urls = set()
         if saved_urls is not None:
             self.saved_urls.update(saved_urls)
@@ -470,72 +477,49 @@ class PageScraper:
 
         self.set_origin_url(url)
 
+        hyperlinks = set()
         async with async_playwright() as pw:
-            browser = await pw.chromium.launch(
-                headless=True,
-            )
-            browser = await browser.new_context(accept_downloads=False)
-            page = await browser.new_page()
-
-            if headers is not None:
-                await page.setExtraHTTPHeaders(headers)
-
-            page.on("request", self.handle_requests)
-            page.on("response", self.on_response)
-
-            # Maybe we want to handle this in the future?
-            # For now it seems a security risk, so skipping
-            # page.on("download", lambda download: asyncio.create_task(download.cancel()))
+            browser = await pw.chromium.launch(headless=True)
             try:
-                await page.goto(url, wait_until="load")
-            except PlaywrightError as e:
-                if "Download is starting" in str(e):
-                    logger.info(
-                        f"Request on {url} triggered a download: Skipping"
-                    )
-                    await browser.close()
-                    return
-                raise
+                context = await browser.new_context(accept_downloads=False)
+                page = await context.new_page()
+                if headers is not None:
+                    await page.setExtraHTTPHeaders(headers)
+                page.on("request", self.handle_requests)
+                page.on("response", self.on_response)
+                try:
+                    try:
+                        await page.goto(url, wait_until="load")
+                    except PlaywrightError as e:
+                        if "Download is starting" in str(e):
+                            logger.info("Request on %s triggered a download: Skipping", url)
+                            return None
+                        raise
+                    logger.info("Starting scroll for %s", url)
+                    scroll_start = time.monotonic()
+                    await self.scroll_page(page)
+                    logger.info("Scroll for %s took %.2fs", url, time.monotonic() - scroll_start)
+                    if self.depth < self.hyperlink_rules.max_depth:
+                        hyperlinks = await self.gather_hyperlinks(page)
+                finally:
+                    page.remove_listener("request", self.handle_requests)
+                    page.remove_listener("response", self.on_response)
+                logger.info("Starting resource drain for %s", url)
+                drain_start = time.monotonic()
+                await self._drain_tasks()
+                logger.info("Resource drain for %s took %.2fs", url, time.monotonic() - drain_start)
+                self.rewrite_resource_paths()
+            finally:
+                for task in self.tasks:
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(*self.tasks, return_exceptions=True)
+                self.req_metadata.clear()
+                await browser.close()
 
-            last_height = 0
-            new_height = -1
-
-            logger.info(f"Starting scroll for {url}")
-            scroll_start = time.time()
-
-            await self.scroll_page(page)
-            scroll_end = time.time()
-            logger.info(
-                f"Ended scroll for {url} after {scroll_end - scroll_start}"
-            )
-
-            # We've scrolled as much to bottom of the page as possible
-
-            # Added because we started skipping urls
-            # since browser closed early
-            drain_start = time.time()
-            logger.info(f"Started drain for {url}")
-            await self._drain_tasks()
-            drain_end = time.time()
-            logger.info(
-                f"Finished drain for {url} after {drain_end - drain_start}"
-            )
-
-            # Rewrite files where needed
-            self.rewrite_resource_paths()
-
-            if self.depth < self.hyperlink_rules.max_depth:
-                hyperlinks = await self.gather_hyperlinks(page)
-
-                processed = await self.process_hyperlinks(
-                    hyperlinks, headers, method
-                )
-
-            end_time = time.time()
-            await browser.close()
-            logger.info(
-                f"finished at {end_time} after {end_time - self.time} for {url}"
-            )
+        if hyperlinks:
+            await self.process_hyperlinks(hyperlinks, headers, method)
+        end_time = time.time()
 
         if update_db:
             # conditional update because if snapshot exists, we probably have a parent process running that
@@ -547,15 +531,27 @@ class PageScraper:
                 (end_time, self.snap_id),
             )
 
-        # unconditional commit since we still write files
-        self.db.commit()
+        if not self.defer_commit:
+            self.db.commit()
+        logger.info("Archive capture for %s took %.2fs", url, end_time - self.time)
         self.working = False
         return self.snap_id
 
+    def discard_files(self) -> bool:
+        if self.snap_id is None:
+            return True
+        try:
+            shutil.rmtree(os.path.join(BASE_DIR, self.snap_id))
+        except FileNotFoundError:
+            logger.debug("No partial files to remove for snapshot %s", self.snap_id)
+        except OSError:
+            logger.exception("Could not remove partial files for snapshot %s", self.snap_id)
+            return False
+        return True
+
     async def _drain_tasks(self):
         """
-        Drains the outstanding response tasks. By proxy, this should
-        also handle the outstanding request tasks.
+            Drains the outstanding request metadata and response tasks.
         """
         if not self.tasks:
             return
@@ -616,9 +612,9 @@ class PageScraper:
                 hyperlink_rules=self.hyperlink_rules,
                 snapshot_url=self.snapshot_url,
                 depth=self.depth + 1,
+                defer_commit=self.defer_commit,
+                video_recovery_attempts=self.video_recovery_attempts,
             )
-
-            scraper.video_recovery_attempts = self.video_recovery_attempts
             res = await scraper.archive_page(
                 url,
                 headers,

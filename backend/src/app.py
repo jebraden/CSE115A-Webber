@@ -10,6 +10,7 @@ import re
 
 logger = logging.getLogger(__name__)
 
+from .archive_job import ArchiveJobs
 from .request_manager import RequestManager
 from .paths import BASE_DIR, DB_PATH
 from flask import Flask, jsonify, Response, request, send_file
@@ -67,12 +68,20 @@ def create_app(
     def health():
         return jsonify({"status": "ok"}), 200
 
+    archive_jobs = ArchiveJobs()
+
     @app.route("/snapshots/create", methods=["POST"])
     def create_snapshot():
-        error = None
-        with RequestManager(DB_PATH) as manager:
-            resp = manager.create_snapshot(request)
-        return jsonify(resp[0]), resp[1]
+        with RequestManager(DB_PATH, archive_jobs=archive_jobs) as manager:
+            body, status = manager.create_snapshot(request)
+        return jsonify(body), status
+
+    @app.route("/snapshots/jobs/<string:job_id>/cancel", methods=["POST"])
+    def cancel_archive(job_id):
+        # This endpoint only signals the running job, so it needs no DB connection.
+        manager = RequestManager(DB_PATH, archive_jobs=archive_jobs)
+        body, status = manager.cancel_archive(job_id)
+        return jsonify(body), status
 
     @app.route("/snapshots/delete", methods=["POST"])
     def delete_snapshots():
