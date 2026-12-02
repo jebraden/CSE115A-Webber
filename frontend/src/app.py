@@ -3,7 +3,6 @@
 import argparse
 import sys
 import asyncio
-import socket
 
 from PySide6.QtWidgets import QApplication
 import PySide6.QtAsyncio as QtAsyncio
@@ -16,7 +15,6 @@ from .archive_service import (
     UI_DEMO_SNAPSHOTS,
     DEMO_BOOKMARKS,
 )
-from .api import WebberAPI
 from .backend import WebberBackend, Ready, BackendUnavailable
 from .main_window import MainWindow
 
@@ -55,16 +53,13 @@ def main(argv=None):
         elif options.backend_url:
             base_url = options.backend_url
             service = ArchiveService(base_url)
-            window = MainWindow(service)
+            window = MainWindow(service, statistics_api=service)
         else:
             backend = WebberBackend(auto_restart=False)
             match await backend.astart():
                 case Ready(_):
                     service = ArchiveService(backend.base_url)
-                    window = MainWindow(
-                        service,
-                        demo=options.demo,
-                    )
+                    window = MainWindow(service, statistics_api=service)
                 case BackendUnavailable():
                     app.quit()
                     raise RuntimeError("Backend unavailable")

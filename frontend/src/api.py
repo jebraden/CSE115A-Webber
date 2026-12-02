@@ -27,7 +27,7 @@ def _to_json(obj: Any) -> str:
 
     def rec(cur: Any) -> Any:
         if isinstance(cur, StrictNamedTuple):
-            return {name: cur[i] for i, name in enumerate(cur._fields)}
+            return {name: rec(cur[i]) for i, name in enumerate(cur._fields)}
         elif isinstance(cur, (list, tuple)):
             return list(map(rec, cur))
         elif isinstance(cur, dict):
