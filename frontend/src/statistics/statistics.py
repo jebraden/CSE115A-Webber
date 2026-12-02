@@ -10,12 +10,13 @@ and you should see a window open with just this widget. In addition, it is
 populated with random data from a mock backend.
 """
 
-from typing import Any
+from typing import Any, Protocol
 from PySide6.QtCore import QDateTime, QDate, QTime, qWarning, QEvent, Qt
 from PySide6.QtWidgets import (
     QWidget,
     QApplication,
     QLabel,
+    QBoxLayout,
     QSizePolicy,
     QAbstractButton,
     QAbstractItemView,
@@ -34,7 +35,13 @@ import traceback
 from operator import attrgetter
 
 from .statistics_ui import Ui_StatisticsWidget
-from ..api import WebberAPI, Interval, Timespec, Statistics
+from ..api import (
+    Interval,
+    Statistics,
+    StatisticsLimitsResponse,
+    StatisticsResponse,
+    Timespec,
+)
 
 
 class PeriodType(Enum):
@@ -66,13 +73,20 @@ class UIStatisticsResponse(NamedTuple):
     intervals: list[Statistics]
 
 
+class StatisticsAPI(Protocol):
+    async def statistics(self, intervals: list[Interval]) -> StatisticsResponse: ...
+
+    async def statistics_limits(self) -> StatisticsLimitsResponse: ...
+
+
 class StatisticsWidget(QWidget, Ui_StatisticsWidget):
-    def __init__(self, api: WebberAPI, *args: Any, **kwargs: Any):
+    def __init__(self, api: StatisticsAPI, *args: Any, **kwargs: Any):
         super().__init__(*args, **kwargs)
 
         self.api = api
 
         self.setupUi(self)
+        self._wide_layout_width = None
         self.setProperty("keyboardNavigation", False)
         self.verticalLayout_2.setContentsMargins(0, 0, 0, 0)
         self.verticalLayout_2.setSpacing(18)
@@ -101,18 +115,17 @@ class StatisticsWidget(QWidget, Ui_StatisticsWidget):
         period_section, period_layout = section_wrapper(self.range_box)
         self.verticalLayout_2.replaceWidget(self.range_box, period_section)
         period_layout.addWidget(self.range_box)
-        # Use a plain row with spacing, rather than a visible splitter handle.
-        self.horizontalLayout_3.removeWidget(self.splitter)
-        self.horizontalLayout_3.setSpacing(20)
-        for box, stretch in ((self.graph_box, 3), (self.numbers_box, 2)):
-            box.setParent(self.stats_page)
+        for index, box in enumerate((self.graph_box, self.numbers_box)):
             section, layout = section_wrapper(box)
             box.setSizePolicy(
                 QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
             )
             layout.addWidget(box, 1)
-            self.horizontalLayout_3.addWidget(section, stretch)
-        self.splitter.hide()
+            self.splitter.insertWidget(index, section)
+        self.splitter.setHandleWidth(10)
+        self.splitter.setCollapsible(0, False)
+        self.splitter.setCollapsible(1, True)
+        self.splitter.setSizes([600, 400])
         self.stats_table.setVerticalScrollMode(
             QAbstractItemView.ScrollMode.ScrollPerPixel
         )
@@ -146,6 +159,45 @@ class StatisticsWidget(QWidget, Ui_StatisticsWidget):
 
         self.period_buttons.buttonToggled.connect(self._handle_period_button_toggle)
         self.graph_buttons.buttonToggled.connect(self._handle_graph_button_toggle)
+
+    def reflow(self, available_width):
+        """Stack the period controls and results when the wide layout won't fit."""
+        if self._wide_layout_width is None:
+            self.ensurePolished()
+            self._wide_layout_width = self.minimumSizeHint().width()
+        compact = available_width < self._wide_layout_width
+        orientation = Qt.Orientation.Vertical if compact else Qt.Orientation.Horizontal
+        if self.splitter.orientation() == orientation:
+            return False
+
+        direction = (
+            QBoxLayout.Direction.TopToBottom
+            if compact
+            else QBoxLayout.Direction.LeftToRight
+        )
+        self.horizontalLayout_2.setDirection(direction)
+        presets = (
+            self.today_radio, self.yesterday_radio, self.week_radio,
+            self.month_radio, self.year_radio, self.all_time_radio,
+        )
+        for index, button in enumerate(presets):
+            row, column = divmod(index, 3) if compact else (0, index)
+            self.gridLayout.addWidget(button, row, column)
+        if compact:
+            self.gridLayout.addWidget(self.custom_radio, 2, 0)
+            self.gridLayout.addWidget(self.custom_period_box, 3, 0, 1, 3)
+            self.gridLayout.addWidget(self.generate_button, 2, 2, Qt.AlignmentFlag.AlignRight)
+        else:
+            self.gridLayout.addWidget(self.custom_radio, 1, 0)
+            self.gridLayout.addWidget(self.custom_period_box, 1, 1, 1, 5)
+            self.gridLayout.addWidget(self.generate_button, 1, 6, Qt.AlignmentFlag.AlignCenter)
+
+        sizes = self.splitter.sizes()
+        self.splitter.setOrientation(orientation)
+        self.graph.setMinimumHeight(200 if compact else 0)
+        self.splitter.setSizes(sizes)
+        self.layout().activate()
+        return True
 
     def eventFilter(self, watched, event):
         keyboard = None
@@ -327,18 +379,19 @@ class StatisticsWidget(QWidget, Ui_StatisticsWidget):
         if not period:
             return None, None
         out = [Interval(*map(Timespec.from_qdatetime, period))]
-        start, end = map(QDateTime.toSecsSinceEpoch, period)
+        start, end = map(QDateTime.toMSecsSinceEpoch, period)
         span = end - start
         if not span:
             return 0, out
-        dx = span // self._get_data_point_count()
-        for i in range(self._get_data_point_count()):
-            interval = Interval(
-                Timespec(start + dx * i, 0),
-                Timespec(start + dx * (i + 1), 0),
+        count = min(span, self._get_data_point_count())
+        bounds = [
+            Timespec(sec, msec * 1_000_000)
+            for sec, msec in (
+                divmod(start + span * i // count, 1000) for i in range(count + 1)
             )
-            out.append(interval)
-        return dx, out
+        ]
+        out.extend(Interval(a, b) for a, b in zip(bounds, bounds[1:]))
+        return span // count // 1000, out
 
     def _get_data_point_count(self) -> int:
         match self.period_type:
@@ -367,11 +420,11 @@ class StatisticsWidget(QWidget, Ui_StatisticsWidget):
             else None
         )
         if start is None or end is None:
-            db_start, db_end = map(
-                Timespec.to_qdatetime, await self.api.statistics_limits()
-            )
-            if db_start is None or db_end is None:
+            first, last = await self.api.statistics_limits()
+            if first is None or last is None:
                 return None
+            db_start = first.to_qdatetime()
+            db_end = last.to_qdatetime().addMSecs(1)
             if start is None and end is None:
                 start = db_start
                 end = db_end
@@ -385,7 +438,7 @@ class StatisticsWidget(QWidget, Ui_StatisticsWidget):
                     end = start
                 else:
                     end = db_end
-        elif end > start:
+        elif end < start:
             start, end = end, start
         assert start and end
         return Period(start, end)
@@ -403,7 +456,9 @@ class StatisticsWidget(QWidget, Ui_StatisticsWidget):
                 db_start, db_end = await self.api.statistics_limits()
                 if db_start is None or db_end is None:
                     return None
-                return Period(db_start.to_qdatetime(), db_end.to_qdatetime())
+                # The backend reports the last snapshot time, but intervals have
+                # an exclusive end. Include the millisecond containing that snapshot.
+                return Period(db_start.to_qdatetime(), db_end.to_qdatetime().addMSecs(1))
             case PeriodType.TODAY:
                 # Nothing to modify
                 pass
@@ -465,7 +520,7 @@ if __name__ == "__main__":
 
     app.setApplicationName("Statistics Widget")
 
-    stats = StatisticsWidget(MockWebberAPI())  # type: ignore[arg-type]
+    stats = StatisticsWidget(MockWebberAPI())
 
     win = QMainWindow()
     win.setCentralWidget(stats)

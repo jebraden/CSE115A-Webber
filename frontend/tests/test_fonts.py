@@ -6,8 +6,9 @@ from PySide6.QtWidgets import QApplication
 import pytest
 
 from frontend.src import main_window
-from frontend.src.archive_list.service import MockSnapshotService
+from frontend.src.archive_service import MockArchiveService
 from frontend.tests.test_main_window import ViewerDouble
+from .async_support import until
 
 
 @pytest.fixture(scope="module")
@@ -18,7 +19,7 @@ def app():
 def test_add_font_opens_font_list_and_persists_menu(app, monkeypatch, tmp_path):
     monkeypatch.setattr(main_window, "ArchiveViewer", ViewerDouble)
     settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
-    window = main_window.MainWindow(MockSnapshotService([]), settings=settings)
+    window = main_window.MainWindow(MockArchiveService([]), settings=settings)
     family = next(
         name
         for name in ("Arial", "DejaVu Sans", "Liberation Sans", "Helvetica")
@@ -40,12 +41,14 @@ def test_add_font_opens_font_list_and_persists_menu(app, monkeypatch, tmp_path):
         confirm.click()
 
     try:
+        until(app, lambda: window._search_request is None)
         QTimer.singleShot(0, select_font)
         window.ui.addFontButton.click()
         assert window.ui.fontCombo.currentText() == family
         window.ui.fontCombo.setCurrentText("Serif")
-        restored = main_window.MainWindow(MockSnapshotService([]), settings=settings)
+        restored = main_window.MainWindow(MockArchiveService([]), settings=settings)
         try:
+            until(app, lambda: restored._search_request is None)
             assert restored.ui.fontCombo.currentText() == "Serif"
             assert restored.ui.fontCombo.findText(family) >= 0
             restored.ui.fontCombo.setCurrentText(family)

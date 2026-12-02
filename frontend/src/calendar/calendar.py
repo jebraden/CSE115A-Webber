@@ -30,7 +30,6 @@ from PySide6.QtCore import (
     QDate,
     Qt,
     qWarning,
-    QDateTime,
     QLocale,
     QSize,
     QPoint,
@@ -44,8 +43,7 @@ from collections import defaultdict
 import functools
 
 from .calendar_ui import Ui_Calendar
-from ..api import WebberAPI, GetSnapshotResponse
-from ..queries import make_snapshot_search_args
+from ..archive_service import ArchiveServiceBase, Snapshot
 from ..util.queryparse import QuerySyntaxError
 
 
@@ -107,13 +105,13 @@ class _Calendar(QTableWidget):
         alpha = len(bucket) / self._view._most_snapshots_on_day
         return _compose(QColor.fromRgbF(bg.redF(), 0.5, bg.blueF(), alpha), bg)
 
-    def set_year(self, year: int):
-        self._year = year
+    def refresh(self):
         self._items = []
         self.clearContents()
-        month_date = QDate(year, self._month, 1)
+        month_date = QDate(self._year, self._month, 1)
         day_count = month_date.daysInMonth()
-        first_col = month_date.dayOfWeek() - 1
+        first_col_dow = QLocale.system().firstDayOfWeek().value - 1
+        first_col = ((month_date.dayOfWeek() - 1) - first_col_dow) % 7
         first_row = int(first_col == 0)
         size = self._item_size()
         for day in range(day_count):
@@ -129,6 +127,10 @@ class _Calendar(QTableWidget):
                 item,
             )
 
+    def set_year(self, year: int):
+        self._year = year
+        self.refresh()
+
     def _date_at_point(self, point: QPoint) -> QDate | None:
         item = self.itemAt(point)
         if item is None:
@@ -143,8 +145,8 @@ class _Calendar(QTableWidget):
         bucket = self._view._results_by_day[date]
         out: list[QAction] = []
         for info in bucket:
-            time = info.start_time.to_qdatetime().time()
-            time_str = time.toString("hh:mm:ss")
+            time = info.archived_at.astimezone().time()
+            time_str = time.strftime("%H:%M:%S")
             action = QAction(time_str)
             action.triggered.connect(
                 functools.partial(self._view.snapshot_opened.emit, info)
@@ -172,25 +174,25 @@ class CalendarView(Ui_Calendar, QWidget):
     """Panel to allow the user to view all snapshots by date with a heatmap."""
 
     @staticmethod
-    def _make_results_by_day_dict() -> dict[QDate, list[GetSnapshotResponse]]:
+    def _make_results_by_day_dict() -> dict[QDate, list[Snapshot]]:
         return defaultdict(lambda: [])
 
-    snapshot_opened = Signal(GetSnapshotResponse)
+    snapshot_opened = Signal(Snapshot)
 
-    def __init__(self, api: WebberAPI):
+    def __init__(self, archive_service: ArchiveServiceBase):
         """Construct a new CalendarView.
 
         This class is mostly self-enclosed. Connect to the `snapshot_opened`
         signal to be notified when the user opens a snapshot from this
         panel. The connected slot should take a single parameter, a
-        `GetSnapshotResponse` object.
+        `Snapshot` object.
 
         Arguments:
-        api -- the WebberAPI instance to use to access the backend
+        archive_service -- the ArchiveServiceBase instance to use to access the backend
         """
         super().__init__()
 
-        self._api = api
+        self._archive_service = archive_service
         self._calendars: dict[int, _Calendar] = {}
 
         self._task: Task | None = None
@@ -259,22 +261,25 @@ class CalendarView(Ui_Calendar, QWidget):
             return
         try:
             self.search_button.setEnabled(False)
-            args = make_snapshot_search_args(self.search_box.text())
-            self._task = create_task(self._do_search(args))
+            query = self.search_box.text()
+            self._task = create_task(self._do_search(query))
             self.stacked.setCurrentWidget(self.searching_page)
         except Exception as e:
             self.search_button.setEnabled(True)
             self._display_error(e)
 
-    def _set_results_and_calculate_stats(
-        self, infos: list[GetSnapshotResponse]
-    ):
+    def _refresh_calendars(self):
+        for cal in self._calendars.values():
+            cal.refresh()
+
+    def _set_results_and_calculate_stats(self, infos: list[Snapshot]):
         self._first_result_date = None
         self._last_result_date = None
         self._most_snapshots_on_day = 0
         self._results_by_day = CalendarView._make_results_by_day_dict()
         for info in infos:
-            date = info.start_time.to_qdatetime().date()
+            local_dt = info.archived_at.astimezone()
+            date = QDate(local_dt.year, local_dt.month, local_dt.day)
             bucket = self._results_by_day[date]
             bucket.append(info)
             self._most_snapshots_on_day = max(
@@ -285,7 +290,7 @@ class CalendarView(Ui_Calendar, QWidget):
             if not self._last_result_date or date > self._last_result_date:
                 self._last_result_date = date
 
-    def _process_results(self, infos: list[GetSnapshotResponse]):
+    def _process_results(self, infos: list[Snapshot]):
         self._set_results_and_calculate_stats(infos)
         if not infos:
             self.stacked.setCurrentWidget(self.no_results_page)
@@ -295,14 +300,12 @@ class CalendarView(Ui_Calendar, QWidget):
                 self._first_result_date.year(), self._last_result_date.year()
             )
             self.year_spin.setValue(self._last_result_date.year())
+            self._refresh_calendars()
             self.stacked.setCurrentWidget(self.results_page)
 
-    async def _do_search(self, args: dict[str, Any]):
+    async def _do_search(self, query: str):
         try:
-            infos = [
-                await self._api.get_snapshot_info(id)
-                for id in await self._api.search_snapshots(**args)
-            ]
+            infos = await self._archive_service.search_snapshots(query)
             self._process_results(infos)
         except Exception as e:
             self._display_error(e)
@@ -314,12 +317,12 @@ if __name__ == "__main__":
     from PySide6.QtWidgets import QApplication, QMainWindow
     import PySide6.QtAsyncio as QtAsyncio
 
-    from .mock_api import MockWebberAPI
+    from ..archive_service import MockArchiveService
 
     app = QApplication(sys.argv)
     win = QMainWindow()
 
-    view = CalendarView(MockWebberAPI())  # type: ignore[arg-type]
+    view = CalendarView(MockArchiveService())
 
     win.setCentralWidget(view)
     win.setVisible(True)

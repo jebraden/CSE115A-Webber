@@ -2,6 +2,8 @@
 Line chart for the Webber statistics panel.
 """
 
+import math
+
 import matplotlib
 
 matplotlib.use("svg")
@@ -57,6 +59,7 @@ class LineChart(QGraphicsView):
         self.y_label: str = ""
         self._plot_data: list[PlotData] = []
         self._theme = "light"
+        self._zoom_factor = 1.0
 
     def set_theme(self, mode: str):
         self._theme = mode
@@ -65,6 +68,11 @@ class LineChart(QGraphicsView):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        # Scrollbars can resize the viewport during a wheel zoom.
+        if self._zoom_factor == 1.0:
+            self._fit_graph()
+
+    def _fit_graph(self):
         if self._item is not None:
             self.fitInView(self._item, Qt.AspectRatioMode.KeepAspectRatio)
 
@@ -128,13 +136,18 @@ class LineChart(QGraphicsView):
         self._item.setSharedRenderer(self._render)
         self.scene().addItem(self._item)
         self.scene().setSceneRect(self._item.boundingRect())
-        self.fitInView(self._item, Qt.AspectRatioMode.KeepAspectRatio)
+        self._zoom_factor = 1.0
+        self._fit_graph()
 
     @override
     def keyPressEvent(self, event: QKeyEvent):
         """Handle key press event."""
         if event.text() == "0":
-            self.resetTransform()
+            self._zoom_factor = 1.0
+            self._fit_graph()
+            event.accept()
+        else:
+            super().keyPressEvent(event)
 
     @property
     def zoom(self) -> float:
@@ -143,9 +156,18 @@ class LineChart(QGraphicsView):
     @override
     def wheelEvent(self, event: QWheelEvent):
         """Handle mouse scroll events."""
-        if event.angleDelta().y() > 0:
-            if self.zoom * ZOOM_FACTOR <= MAX_ZOOM:
-                self.scale(ZOOM_FACTOR, ZOOM_FACTOR)
+        delta = event.angleDelta().y() or event.pixelDelta().y()
+        if not delta:
+            event.ignore()
+            return
+
+        factor = ZOOM_FACTOR if delta > 0 else 1 / ZOOM_FACTOR
+        zoom = max(MIN_ZOOM, min(MAX_ZOOM, self._zoom_factor * factor))
+        if math.isclose(zoom, 1.0):
+            self._zoom_factor = 1.0
+            self._fit_graph()
         else:
-            if self.zoom / ZOOM_FACTOR >= MIN_ZOOM:
-                self.scale(1 / ZOOM_FACTOR, 1 / ZOOM_FACTOR)
+            scale = zoom / self._zoom_factor
+            self._zoom_factor = zoom
+            self.scale(scale, scale)
+        event.accept()

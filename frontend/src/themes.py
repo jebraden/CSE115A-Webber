@@ -95,6 +95,8 @@ def stylesheet_for(light_stylesheet: str, mode: str) -> str:
     light_stylesheet = light_stylesheet.replace(
         "url(icons/close-light.svg)", 'url("%s")' % close_icon.as_posix()
     )
+    check_icon = icon.with_name("check.svg")
+    light_stylesheet = light_stylesheet.replace("url(icons/check.svg)", f'url("{check_icon.as_posix()}")')
     up_icon = icon.with_name(
         "step-up-dark.svg" if mode == "dark" else "step-up-light.svg"
     )

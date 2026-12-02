@@ -10,22 +10,24 @@ import textwrap
 def test_open_archives_and_accept_font_dialog_without_native_crash():
     script = textwrap.dedent("""
         import tempfile
+        from PySide6 import QtAsyncio
         from PySide6.QtCore import QSettings, QTimer
         from PySide6.QtGui import QFont
         from PySide6.QtWidgets import QApplication, QFontDialog
         from frontend.src.main_window import MainWindow
-        from frontend.src.archive_list.service import MockSnapshotService, UI_DEMO_SNAPSHOTS
+        from frontend.src.archive_service import MockArchiveService, UI_DEMO_SNAPSHOTS
 
         app = QApplication([])
         app.setQuitOnLastWindowClosed(False)
         temporary = tempfile.TemporaryDirectory()
         settings = QSettings(temporary.name + "/settings.ini", QSettings.Format.IniFormat)
-        window = MainWindow(MockSnapshotService(UI_DEMO_SNAPSHOTS), demo=True, settings=settings)
-        window.show()
+        window = None
         completed = False
 
         def finish(ok):
             global completed
+            if not window.viewer.url().isLocalFile():
+                return
             assert ok
             assert window.tab_bar.count() == 2
             assert window.viewing_preferences["text_size"] == "18 pt"
@@ -42,19 +44,24 @@ def test_open_archives_and_accept_font_dialog_without_native_crash():
             dialog.accept()
 
         def first_loaded(ok):
+            if not window.viewer.url().isLocalFile():
+                return
+            window.viewer.loadFinished.disconnect(first_loaded)
             assert ok
             QTimer.singleShot(0, accept_font)
             window.ui.addFontButton.click()
             window.open_in_tab(UI_DEMO_SNAPSHOTS[1])
             window.viewer.loadFinished.connect(finish)
 
-        def begin():
+        async def begin():
+            global window
+            window = MainWindow(MockArchiveService(UI_DEMO_SNAPSHOTS), demo=True, settings=settings)
+            window.show()
             window.open_in_tab(UI_DEMO_SNAPSHOTS[0])
             window.viewer.loadFinished.connect(first_loaded)
+            QTimer.singleShot(15000, app.quit)
 
-        QTimer.singleShot(100, begin)
-        QTimer.singleShot(15000, app.quit)
-        app.exec()
+        QtAsyncio.run(begin())
         assert completed, "Archive loading/font dialog did not finish"
         print("REAL_ARCHIVE_AND_FONT_DIALOG_OK")
     """)
