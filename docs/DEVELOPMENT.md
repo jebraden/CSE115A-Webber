@@ -7,6 +7,13 @@ of all available targets.
 
 `make setup` creates Python venvs in `backend/venv` and `frontend/venv`.
 
+FFmpeg is a system dependency for creating WebM playback copies of archived MP4
+videos. When Homebrew is available on macOS, `make setup` installs FFmpeg if it is
+missing. Otherwise, install FFmpeg with your system package manager (for example,
+`sudo apt install ffmpeg` on Ubuntu) and ensure `ffmpeg` is on the backend's
+`PATH`. The backend keeps the original video and logs a warning if conversion
+fails or FFmpeg is unavailable.
+
 ## Running
 
 Use `make run-backend` or `make run-frontend`. After we link them, the frontend

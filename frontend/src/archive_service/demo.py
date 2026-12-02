@@ -78,6 +78,12 @@ UI_DEMO_SNAPSHOTS: tuple[Snapshot, ...] = tuple(
         datetime(2026, 10, 26, 16, 0, tzinfo=timezone.utc),
         local_path=_DEMO_ROOT / "samples/minimal.html",
     ),
+    Snapshot(
+        "sample-video",
+        "https://media.example/offline-video",
+        datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc),
+        local_path=_DEMO_ROOT / "samples/video.html",
+    ),
 )
 
 # Demo bookmarks for UI development and testing, referencing DEMO_SNAPSHOTS

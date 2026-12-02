@@ -661,7 +661,7 @@ REWRITER = HTMLRewriter.compile(
 )
 
 
-def relativize_html(text: str, url: str) -> str:
+def relativize_html(text: str, url: str, *, video_sources: dict[str, str] | None = None) -> str:
     """Normalize all URls in an HTML.
 
     This will handle embedded CSS and SVG data in the HTML file.
@@ -674,6 +674,17 @@ def relativize_html(text: str, url: str) -> str:
     """
     soup = BeautifulSoup(text, "html.parser", multi_valued_attributes=False)
     rewriter = URLRelativizer(url)
+    if video_sources:
+        base_tag = soup.find("base", href=True)
+        media_base = urllib.parse.urljoin(url, base_tag["href"]) if base_tag else url
+        for tag in soup.select("video[src], video > source[src]"):
+            source = urllib.parse.urljoin(media_base, tag["src"])
+            original, fragment = urllib.parse.urldefrag(source)
+            playback = video_sources.get(original)
+            if playback is not None:
+                tag["src"] = playback + ("#" + fragment if fragment else "")
+                if tag.name == "source":
+                    tag["type"] = "video/webm"
     for tag in soup.find_all():
         REWRITER.rewrite(tag, rewriter)
         if not tag.decomposed and "style" in tag.attrs:

@@ -28,6 +28,11 @@ from .base import ArchiveServiceBase
 from .models import Snapshot, ArchiveDocument, Bookmark, FileInfo
 
 
+def _replay_path(path: str) -> str:
+    # Match the on-disk scheme/host layout used by relative asset references.
+    return re.sub(r"^(/data/[^/]+/)(https?)://", r"\g<1>\g<2>/", path)
+
+
 class ArchiveCapture:
     """One save request and its matching cancellation request."""
 
@@ -568,7 +573,7 @@ class ArchiveService(ArchiveServiceBase):
 
         return ArchiveDocument(
             response.text,
-            url=self.base_url + page.url,
+            url=self.base_url + _replay_path(page.url),
         )
 
     async def _get_snapshot_by_id(self, api, snapshot_id: str) -> Snapshot:
@@ -595,7 +600,7 @@ class ArchiveService(ArchiveServiceBase):
         return FileInfo(
             id=info.id,
             snapshot_id=info.snapshot,
-            url=info.url,
+            url=_replay_path(info.url),
             filename=filename,
         )
 
@@ -611,7 +616,7 @@ class ArchiveService(ArchiveServiceBase):
 
         return ArchiveDocument(
             response.text,
-            url=self.base_url + info.url,
+            url=self.base_url + _replay_path(info.url),
         )
 
     async def _list_files(self, api, snapshot_id: str) -> list[FileInfo]:
@@ -628,7 +633,7 @@ class ArchiveService(ArchiveServiceBase):
             FileInfo(
                 id=info.id,
                 snapshot_id=info.snapshot,
-                url=info.url,
+                url=_replay_path(info.url),
                 filename=info.path.rstrip("/").rsplit("/", 1)[-1] or info.id,
             )
             for info in file_infos
