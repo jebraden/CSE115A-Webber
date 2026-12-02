@@ -13,7 +13,8 @@ Add frontend support for interfacing with the previously added bookmark
 endpoints.
 
 For some reason, the tasks thing broke and so I have to commit this on another
-branch.
+branch. And then I accidentally pushed to the wrong branch, so I am editing it
+again.
 
 ## Specs
 - Allow creating bookmarks
