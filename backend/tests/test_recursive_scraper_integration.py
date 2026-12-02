@@ -221,7 +221,7 @@ class TestArchivePageIntegration:
             a: {
                 "body": b"""
                     <html>
-                        <a href='\c'>C</a>
+                        <a href='/c'>C</a>
                     </html>
                 """,
                 "links": {"a[href]": [c]},
@@ -229,7 +229,7 @@ class TestArchivePageIntegration:
             b: {
                 "body": b"""
                     <html>
-                        <a href='\c'>C</a>
+                        <a href='/c'>C</a>
                     </html>
                 """,
                 "links": {"a[href]": [c]},
@@ -258,6 +258,118 @@ class TestArchivePageIntegration:
             (snap_id,),
         ).fetchall()
         assert len(rows) == 4
+
+    @pytest.mark.asyncio
+    async def test_bfs_like_behavior(
+        self, test_conn, tmp_path, monkeypatch
+    ):
+        monkeypatch.setenv("HOME", str(tmp_path))
+        root = "https://example.com/"
+        a = "https://example.com/a"
+        b = "https://example.com/b"
+        c = "https://example.com/c"
+        d = "https://example.com/d"
+        e = "https://example.com/e"
+        f = "https://example.com/f"
+        
+        pages = {
+            root: {
+                "body": b"""
+                    <html>
+                        <a href='/a'>A</a>
+                        <a href='/b'>B</a>
+                    </html>
+                """,
+                "links": {"a[href]": [a, b]},
+            },
+            a: {
+                "body": b"""
+                    <html>
+                        <a href='/c'>C</a>
+                    </html>
+                """,
+                "links": {"a[href]": [c]},
+            },
+            b: {
+                "body": b"""
+                    <html>
+                        <a href='/d'>C</a>
+                    </html>
+                """,
+                "links": {"a[href]": [d]},
+            },
+            c: {
+                "body": b"""
+                    <html>
+                        <a href='/e'>C</a>
+                    </html>
+                """,
+                "links": {"a[href]": [e]},
+            },
+            d: {
+                "body": b"""
+                    <html>
+                        <a href='/f'>C</a>
+                    </html>
+                """,
+                "links": {"a[href]": [f]},
+            },
+            e: {
+                "body": b"<html><body>E</body></html>",
+                "links": {"a[href]": [e]}
+            },
+            f: {
+                "body": b"<html><body>E</body></html>",
+                "links": {"a[href]": [f]}
+            },
+        }
+
+        monkeypatch.setattr(
+            "src.scraping.scraper.async_playwright",
+            lambda: FakePlaywrightContext(pages),
+        )
+        rules = HyperlinkRules(max_depth=3)
+
+        scrape_order = []
+
+        original_archive_page = PageScraper.archive_page
+
+        async def tracked_archive_page(self, url, *args, **kwargs):
+            scrape_order.append(url)
+            return await original_archive_page(self, url, *args, **kwargs)
+
+        monkeypatch.setattr(
+            PageScraper, "archive_page", tracked_archive_page
+        )
+
+        scraper = PageScraper(db_conn=test_conn, hyperlink_rules=rules)
+        snap_id = await scraper.archive_page(root)
+        assert snap_id is not None
+        rows = test_conn.execute(
+            """
+            SELECT snapshot_id, host, remote_path, on_disk_path
+            FROM files
+            WHERE snapshot_id = ?
+            """,
+            (snap_id,),
+        ).fetchall()
+        assert len(rows) == 7
+        assert len(scrape_order) == 7
+        assert max(
+            scrape_order.index(a),
+            scrape_order.index(b),
+        ) < min(
+            scrape_order.index(c),
+            scrape_order.index(d),
+        )
+        assert max(
+            scrape_order.index(c),
+            scrape_order.index(d),
+        ) < min(
+            scrape_order.index(e),
+            scrape_order.index(f),
+        )
+
 
     @pytest.mark.asyncio
     async def test_enforce_max_depth(self, test_conn, monkeypatch):
