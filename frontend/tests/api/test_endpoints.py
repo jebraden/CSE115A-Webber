@@ -10,6 +10,7 @@ from frontend.src.api import (
     BadResponseError,
     InternalServerError,
     GetSnapshotResponse,
+    ExportArchiveResponse
 )
 
 
@@ -668,3 +669,94 @@ class TestSearchFiles:
             assert "host" not in body
             assert "protocol" not in body
             assert "path" not in body
+
+class TestExportArchive:
+
+    ENDPOINT = "/api/snapshots/archive"
+
+    @pytest.fixture
+    def api(self):
+        return WebberAPI("https://example.com/api")
+
+    @pytest.mark.asyncio
+    @respx.mock
+    @pytest.mark.parametrize("options", ["ALL", "snap-1"])
+    async def test_export_success(self, api, options):
+        filename = "archive.zip"
+        file_dat = b"fake data"
+
+        route = respx.post(self.ENDPOINT).mock(
+            return_value=httpx.Response(
+                200,
+                headers={
+                    "Content-Disposition": f'attachment; filename="{filename}"'
+                },
+                content=file_dat,
+            )
+        )
+
+        result = await api.export_archive(options)
+
+        assert isinstance(result, ExportArchiveResponse)
+        assert result.filename == filename
+        assert result.file_dat == file_dat
+
+        assert route.called
+        req = route.calls.last.request
+        assert req.method == "POST"
+        assert json.loads(req.content) == {"archive": options}
+
+    @pytest.mark.asyncio
+    @respx.mock
+    async def test_export_error_500(self, api):
+        respx.post(self.ENDPOINT).mock(
+            return_value=httpx.Response(
+                500, json={"message": "ISE"}
+            )
+        )
+
+        with pytest.raises(InternalServerError):
+            await api.export_archive("ALL")
+
+    @pytest.mark.asyncio
+    @respx.mock
+    async def test_export_archive_400(self, api):
+        respx.post(self.ENDPOINT).mock(
+            return_value=httpx.Response(
+                400, json={"message": "Bad Req"}
+            )
+        )
+
+        with pytest.raises(BadRequestError):
+            await api.export_archive("ALL")
+
+    @pytest.mark.asyncio
+    @respx.mock
+    async def test_export_archive_missing_filename(self, api):
+        respx.post(self.ENDPOINT).mock(
+            return_value=httpx.Response(
+                200,
+                content=b"archive-dat"
+            )
+        )
+
+        with pytest.raises(BadResponseError):
+            await api.export_archive("ALL")
+
+    @pytest.mark.asyncio
+    @respx.mock
+    async def test_export_archive_bad_filename(self, api):
+        respx.post(self.ENDPOINT).mock(
+            return_value=httpx.Response(
+                200,
+                headers={
+                    "Content-Disposition": "attachement; name=something.zip"
+                },
+                content=b"content"
+            )
+        )
+
+        with pytest.raises(BadResponseError):
+            await api.export_archive("ALL")
+
+
