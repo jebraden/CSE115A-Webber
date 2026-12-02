@@ -99,14 +99,13 @@ class RequestManager:
         method: str | None = None
         headers: dict | None = None
         try:
-            url = payload["url"]
-        except KeyError:
-            return self.bad_request("Payload missing 'url'")
+            url = _type_checked_get(payload, "url", str)
+        except (KeyError, TypeError) as e:
+            return self.bad_request(str(e))
         try:
             parsed = urlsplit(url)
             if (
-                not isinstance(url, str)
-                or parsed.scheme not in ("http", "https")
+                parsed.scheme not in ("http", "https")
                 or not parsed.hostname
             ):
                 return self.bad_request(
@@ -115,10 +114,13 @@ class RequestManager:
             parsed.port
         except TypeError, ValueError, AttributeError:
             return self.bad_request("Enter a valid http:// or https:// URL.")
-        options_dict = payload.get("request_options")
-        if options_dict:
-            method = options_dict.get("method", None)
-            headers = options_dict.get("headers", None)
+
+        try:
+            options_dict = _type_checked_get(payload, "request_options", dict, dict())
+            method = _type_checked_get(options_dict, "method", str, None)
+            headers = _type_checked_get(options_dict, "headers", dict, None)
+        except TypeError as e:
+            return self.bad_request(str(e))
 
         if url is None:
             return self.bad_request("No url found")
@@ -291,17 +293,12 @@ class RequestManager:
         if res:
             return res
 
-        snapshot_ids = payload.get("ids", None)
+        try:
+            # array repr from json should be list here
+            snapshot_ids = _type_checked_get(payload, "ids", list)
+        except (KeyError, TypeError) as e:
+            return self.bad_request(str(e))
 
-        if snapshot_ids is None:
-            return self.bad_request(
-                "Expected a body with 'ids' which is an array containing snapshot ids"
-            )
-
-        if not isinstance(snapshot_ids, list):
-            return self.bad_request(
-                "Expected a body with 'ids' which is an array containing snapshot ids"
-            )
         list_placeholder = ", ".join("?" * len(snapshot_ids))
         try:
             with self.db:
@@ -345,7 +342,7 @@ class RequestManager:
     def _delete_snapshot_files(self, snapshot_id: str):
         # There should not be a situation where these characters are in the ID, thus
         # they get skipped
-        if not snapshot_id or "." in snapshot_id or "/" in snapshot_id:
+        if self._malicious_id(snapshot_id):
             logger.warning(
                 f"delete_snapshots: Received potentially malicious snapshot_id: {str(snapshot_id)}"
             )
@@ -554,24 +551,24 @@ class RequestManager:
         if res:
             return res
 
-        start: float | None = float("-inf")
-        end: float | None = float("inf")
+        start: float = float("-inf")
+        end: float = float("inf")
         url_reg = r"."  # match anything in the db
         pattern = None
         try:
-            start_spec = payload.get("start_time", {})
-            if start_spec:
-                start = self._time(start_spec)
-            end_spec = payload.get("end_time", {})
-            if end_spec:
-                end = self._time(end_spec)
-            raw_pattern = payload.get("url", "")
-            if raw_pattern:
-                url_reg = rf"{raw_pattern}"
-        except KeyError:
+            start_spec = _type_checked_get(payload, "start_time", dict, None)
+            start = self._time(start_spec) if start_spec else start
+
+            end_spec = _type_checked_get(payload, "end_time", dict, None)
+            end = self._time(end_spec) if end_spec else end
+
+            url_reg = rf"{_type_checked_get(payload, "url", str, url_reg)}"
+        except KeyError: # if the provided time spec isn't a proper one!
             return self.bad_request(
                 "start time or end time spec improperly formated"
             )
+        except TypeError as e: # from type_checked_get
+            return self.bad_request(str(e))
         except Exception as e:
             logger.warning(
                 f"query_snapshots: Encountered unexpected error {e}"
@@ -627,12 +624,12 @@ class RequestManager:
             other_vals.append(snap_id)
 
         try:
-            start_spec = payload.get("start_time", {})
+            start_spec = _type_checked_get(payload, "start_time", dict, None)
             if start_spec:
                 start = self._time(start_spec)
                 other_conds.append("request_sent_time >= ?")
                 other_vals.append(start)
-            end_spec = payload.get("end_time", {})
+            end_spec = _type_checked_get(payload, "end_time", dict, None)
             if end_spec:
                 end = self._time(end_spec)
                 other_conds.append("response_received_time <= ?")
@@ -641,6 +638,8 @@ class RequestManager:
             return self.bad_request(
                 "start time or end time spec improperly formatted"
             )
+        except TypeError as e:
+            return self.bad_request(str(e))
         except Exception as e:
             logger.warning(
                 f"query_files: Encoutered unexpected error reading time specs: {e}"
@@ -675,18 +674,13 @@ class RequestManager:
                 "Encountered unexpected internal error"
             )
 
-        port = None
         try:
-            raw_port = payload.get("port", "")
-            if raw_port:
-                port = int(raw_port)
+            port = _type_checked_get(payload, "port", int, None)
+            if port is not None:
                 other_conds.append("port = ?")
                 other_vals.append(port)
-            codes = payload.get("status_codes", [])
-            if not isinstance(codes, list):
-                return self.bad_request(
-                    f"Expected a list for field 'status_codes', instead received {type(codes)}"
-                )
+            codes = _type_checked_get(payload, "status_codes", list, [])
+
             list_params = ", ".join(["?"] * len(codes))
             if list_params:
                 other_conds.append(f"response_code IN ({list_params})")
@@ -1095,7 +1089,8 @@ class RequestManager:
         values: list,
     ):
         """Callers must surround this method in a try catch block"""
-        raw_pattern = payload.get(field, "")
+
+        raw_pattern = _type_checked_get(payload, field, str, None)
         if not raw_pattern:
             return None
         pattern = re.compile(raw_pattern)
