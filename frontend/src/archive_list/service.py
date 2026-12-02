@@ -25,8 +25,6 @@ class SnapshotService(Protocol):
         """
         ...
 
-
-class EditableSnapshotService(SnapshotService, Protocol):
     def delete_snapshots(self, snapshot_ids: Sequence[str]) -> None:
         """Delete the named snapshots as a batch. Raise on failure."""
         ...

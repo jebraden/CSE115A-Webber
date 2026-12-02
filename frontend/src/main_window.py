@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
     QStackedWidget, QGraphicsDropShadowEffect,
 )
 
-from .archive_list.service import EditableSnapshotService
+from .archive_list.service import SnapshotService
 from .archive_viewer import ArchiveViewer
 from .themes import (
     BUTTON_CHARCOAL, BUTTON_GRAY_BORDER, DARK_SAGE, LIGHT_GREEN, LIGHT_MOSS,
@@ -90,7 +90,7 @@ class MainWindow(QMainWindow):
     snapshot_requested = Signal(object)
     capture_requested = Signal(str)
 
-    def __init__(self, service: EditableSnapshotService, *, demo=False, settings=None):
+    def __init__(self, service: SnapshotService, *, demo=False, settings=None):
         super().__init__()
         self.settings = settings if settings is not None else QSettings("Webber", "Webber")
         self._service = service
