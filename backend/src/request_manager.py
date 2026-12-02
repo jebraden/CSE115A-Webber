@@ -214,10 +214,9 @@ class RequestManager:
 
     def _get_hyperlink_rules(self, options: dict) -> HyperlinkRules:
         crawl_options = options.get("crawl", None)
-        print(f"{crawl_options}")
+        logger.info((f"Crawl Options: {crawl_options}")
         if crawl_options is None or not crawl_options.get("enable", False):
             return HyperlinkRules(max_depth=0)
-        print(crawl_options.get("depth", f"{-1}"))
         max_depth = crawl_options.get("depth", 1)
         if not isinstance(max_depth, int):
             raise Exception("depth option must be an integer!")
