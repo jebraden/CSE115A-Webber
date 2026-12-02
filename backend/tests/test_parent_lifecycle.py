@@ -20,8 +20,10 @@ import sys
 
 backend_code = '''
 import sys
+from pathlib import Path
 from src import app
-app.db_path = sys.argv.pop(1)
+app.DB_PATH = sys.argv.pop(1)
+app.BASE_DIR = str(Path(app.DB_PATH).parent)
 app.main()
 '''
 child = subprocess.Popen([
