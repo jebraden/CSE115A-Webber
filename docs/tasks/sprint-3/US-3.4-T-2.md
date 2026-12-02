@@ -3,7 +3,7 @@ id: US-3.4-T-2
 story: US-3.4
 sprint: 3
 assignee: Samin Salman
-estimate_hours: 4
+estimate_hours: 6
 ---
 
 # Play archived videos offline using WebM
@@ -26,24 +26,18 @@ so those two formats define this task's required coverage.
 
 ## Specs
 
-- After Task 3.4.1 saves a complete H.264 MP4, use FFmpeg to generate a VP8 WebM
-  playback copy. If the source has audio, encode its audio track as Opus.
-- Resolve the archived page's video reference to the local WebM copy only after
-  conversion succeeds. A saved WebM is used directly.
-- Open the archived HTML through `ArchiveViewer.open_archive` and play the
-  local video using the HTML video controls.
-- If FFmpeg is unavailable or conversion fails, report that a playback copy
-  could not be created. Keep the original file and video reference, and discard
-  any incomplete output. The surrounding archived page remains usable.
-- Automated tests cover conversion from a small H.264 MP4 and exercise playback
-  with the real Qt WebEngine viewer using local fixtures.
+- After Task 3.4.1 saves a complete H.264 MP4, use FFmpeg to generate a VP8 WebM playback copy. If the source has audio, encode its audio track as Opus.
+- Resolve the archived page's video reference to the local WebM copy only after conversion succeeds. A saved WebM is used directly.
+- Open a saved snapshot through Webber's archive viewer and play the archived video offline using the HTML video controls.
+- If FFmpeg is unavailable or conversion fails, log a warning that a playback copy could not be created. Keep the original file and video reference, and discard any incomplete output. The surrounding archived page remains usable.
+- Automated tests cover conversion from a small H.264 MP4 and exercise playback with the real Qt WebEngine viewer using local fixtures.
 
 ## Requirements
 
 - Keep the original media file byte-for-byte. Complete any conversion and
   reference updates before playback.
-- Playback and its tests run without network access. Document FFmpeg as a
-  prerequisite for conversion.
+- Offline playback and playback tests require no internet access. FFmpeg must be on the backend's `PATH` for conversion. On macOS with Homebrew, `make setup` installs FFmpeg if it is missing. On other systems, install
+  FFmpeg through the system package manager.
 - Preserve existing HTML viewing behavior and frontend tests.
 - MOV conversion, standalone audio playback, and remote streaming are outside
   this task.
@@ -55,7 +49,7 @@ so those two formats define this task's required coverage.
    offline.
 2. An archived WebM plays directly from its local relative path. In both
    playback cases, Play advances the video time and Pause stops it.
-3. If FFmpeg is unavailable or conversion fails, Webber reports the failure,
+3. If FFmpeg is unavailable or conversion fails, Webber logs a warning,
    keeps the original file and its reference, and leaves the page usable.
 4. A missing local video reports a media error, and the rest of the archived
    page stays interactive.

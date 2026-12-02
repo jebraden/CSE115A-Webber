@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 
 from PySide6.QtCore import QUrl
 from PySide6.QtWebEngineWidgets import QWebEngineView
@@ -63,7 +64,11 @@ class ArchiveViewer(QWebEngineView):
         self.load(url)
 
     def open_archive_url(self, url: str):
-        target = QUrl(url)
+        # Replay paths use scheme/host so relative assets resolve within the snapshot.
+        replay_url = re.sub(
+            r"^(https?://[^/]+/data/[^/]+/)(https?)://", r"\g<1>\g<2>/", url
+        )
+        target = QUrl(replay_url)
         if target.scheme() not in ("http", "https") or not target.host():
             raise ValueError("Invalid local archive address")
         self.page().allowed_origin = (

@@ -11,6 +11,10 @@ import sqlite3
 import shutil
 import logging
 import httpx
+from contextlib import suppress
+from pathlib import Path
+
+from .video import convert_mp4_to_webm
 
 from tld import get_tld
 from datetime import datetime
@@ -99,6 +103,7 @@ class PageScraper:
             set() if video_recovery_attempts is None else video_recovery_attempts
         )
         self.saved_resources = dict()
+        self.video_sources: dict[str, str] = {}
         self.style_sheets = set()
         self.req_metadata = dict()
         self.tasks = []
@@ -384,6 +389,7 @@ class PageScraper:
         self.saved_resources[url] = {
             "path": local_path,
             "content_type": content_type,
+            "response_status": response_status,
         }
 
         headers = {}
@@ -472,6 +478,7 @@ class PageScraper:
         original_caller = snap_id is None
         if original_caller:
             self.video_recovery_attempts.clear()
+            self.video_sources.clear()
             self.snap_id = str(uuid.uuid4())
             self.snapshot_url = url
             self.db.execute(
@@ -517,6 +524,7 @@ class PageScraper:
                 drain_start = time.monotonic()
                 await self._drain_tasks()
                 logger.info("Resource drain for %s took %.2fs", url, time.monotonic() - drain_start)
+                await self.prepare_video_playback()
                 self.rewrite_resource_paths()
             finally:
                 for task in self.tasks:
@@ -631,6 +639,7 @@ class PageScraper:
                 defer_commit=self.defer_commit,
                 video_recovery_attempts=self.video_recovery_attempts,
             )
+            scraper.video_sources = self.video_sources
             res = await scraper.archive_page(
                 url,
                 headers,
@@ -729,6 +738,57 @@ class PageScraper:
         content = content_type.split(";", 1)[0].strip().lower()
         return EXTENSION_MAP.get(content, None)
 
+    async def prepare_video_playback(self):
+        """Register WebM copies alongside the originals for local and HTTP replay."""
+        for url, resource in self.saved_resources.items():
+            mime = resource["content_type"].split(";", 1)[0].strip().lower()
+            if mime != "video/mp4" or resource["response_status"] not in (200, 206):
+                continue
+            if url in self.video_sources:
+                continue
+
+            source = Path(resource["path"])
+            # Use a dedicated origin and unique name so derived files do not
+            # collide with captured resources. Both replay paths use this layout.
+            playback_id = str(uuid.uuid4())
+            host = "webber-playback.invalid"
+            remote_path = f"/{playback_id}.webm"
+            destination = Path(self.base_dir) / "https" / host / (playback_id + ".webm")
+            try:
+                await convert_mp4_to_webm(source, destination)
+                size = destination.stat().st_size
+                row = self.db.execute(
+                    """
+                    INSERT INTO files (
+                        id, snapshot_id, on_disk_path, file_size, protocol, port,
+                        host, remote_path, request_sent_time, request_method,
+                        request_headers, request_parameters, response_received_time,
+                        response_code, response_headers
+                    )
+                    SELECT ?, snapshot_id, ?, ?, 'https', 443, ?, ?,
+                        request_sent_time, 'GET', jsonb('{}'), jsonb('{}'),
+                        response_received_time, 200, jsonb(?)
+                    FROM files
+                    WHERE snapshot_id = ? AND on_disk_path = ?
+                        AND response_code IN (200, 206)
+                    LIMIT 1
+                    """,
+                    (
+                        playback_id, str(destination), size, host, remote_path,
+                        json.dumps({"content-type": ["video/webm"], "content-length": [str(size)]}),
+                        self.snap_id, str(source),
+                    ),
+                )
+                if row.rowcount != 1:
+                    raise ValueError("No complete archived video record")
+            except (OSError, TimeoutError, ValueError, sqlite3.Error) as error:
+                with suppress(OSError):
+                    destination.unlink(missing_ok=True)
+                logger.warning("Could not create WebM playback copy for %s: %s", url, error)
+                continue
+
+            self.video_sources[url] = f"https://{host}{remote_path}"
+
     def rewrite_resource_paths(self):
         for url, resource in self.saved_resources.items():
             path = resource["path"]
@@ -750,9 +810,11 @@ class PageScraper:
             try:
                 if html_flag:
                     # Should I account for not utf-8?
-                    contents = relativize_html(
-                        contents.decode("utf-8", errors="replace"), url
-                    )
+                    contents = contents.decode("utf-8", errors="replace")
+                    if self.video_sources:
+                        contents = relativize_html(contents, url, video_sources=self.video_sources)
+                    else:
+                        contents = relativize_html(contents, url)
                 else:
                     contents = relativize_stylesheet(contents, url)
             except Exception as e:
