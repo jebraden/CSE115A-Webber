@@ -750,6 +750,7 @@ class MainWindow(QMainWindow):
         )
         self.setStyleSheet(stylesheet_for(self._light_stylesheet, mode))
         self._bookmark_sidebar.set_theme(mode)
+        self._calendar_view.set_theme(mode)
         if self.statistics_widget is not None:
             self.statistics_widget.graph.set_theme(mode)
         close_icon = QIcon(
