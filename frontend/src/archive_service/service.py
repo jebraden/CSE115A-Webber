@@ -9,6 +9,7 @@ import os
 import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from collections.abc import Sequence
 from typing import Optional
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -245,6 +246,12 @@ class ArchiveService(ArchiveServiceBase):
         return await self._network(
             "_update_bookmark", bookmark_id, name, snapshot_id, file_id
         )
+
+    async def delete_snapshots(self, snapshot_ids: Sequence[str]) -> None:
+        await self._network("_delete_snapshots", snapshot_ids)
+
+    async def _delete_snapshots(self, api, snapshot_ids: Sequence[str]) -> None:
+        await api.delete_snapshots(snapshot_ids)
 
     async def load_archive(self, snapshot: Snapshot) -> ArchiveDocument:
         """Load the archived HTML content for a snapshot.

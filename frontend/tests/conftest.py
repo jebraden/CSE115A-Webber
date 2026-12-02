@@ -9,11 +9,12 @@ from .async_support import run
 def gui_asyncio_loop(request):
     if request.module.__name__.rsplit(".", 1)[-1] not in {
         "test_main_window",
+        "test_snapshot_deletion",
         "test_central_integration",
         "test_bookmark_sidebar",
         "test_bookmark_navigation",
         "test_bookmark_dialogs",
-    }:
+    } or request.node.get_closest_marker("asyncio") is not None:
         yield
         return
     app = QApplication.instance() or QApplication([])

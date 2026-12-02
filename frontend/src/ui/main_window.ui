@@ -26,6 +26,10 @@ QLabel { background: transparent; }
 QWidget#navigationBar, QWidget#capturePanel { background: #efefed; border-bottom: 1px solid #cececa; }
 QLabel#brandLabel { background: transparent; color: #566446; font-size: 22px; font-weight: 600; padding: 0 8px 0 0; }
 QPushButton, QToolButton#captureOptionsButton { min-height: 18px; padding: 8px 12px; border: 1px solid #cececa; border-radius: 8px; background: #f1f1ee; }
+QPushButton#selectSnapshotsButton, QPushButton#exportButton { min-width: 48px; min-height: 20px; padding: 0 6px; }
+QListWidget#snapshotList::indicator { width: 14px; height: 14px; border: 1px solid #879b76; border-radius: 4px; background: #f8f8f6; }
+QListWidget#snapshotList::indicator:checked { background: #566446; border-color: #566446; image: url(icons/check.svg);}
+
 QPushButton#sidebarToggle { padding: 5px; border: none; background: transparent; }
 QPushButton#sidebarToggle:hover { background: #e9ecdf; }
 QPushButton:hover, QToolButton#captureOptionsButton:hover { background: #e9ecdf; }
@@ -521,19 +525,19 @@ QToolTip { background: #f8f8f6; color: #292929; border: 1px solid #cececa; borde
             <item>
              <layout class="QHBoxLayout" name="horizontalLayout">
               <property name="spacing">
-               <number>0</number>
+               <number>8</number>
               </property>
               <property name="leftMargin">
-               <number>20</number>
+               <number>0</number>
               </property>
               <property name="topMargin">
-               <number>20</number>
+               <number>4</number>
               </property>
               <property name="rightMargin">
-               <number>20</number>
+               <number>0</number>
               </property>
               <property name="bottomMargin">
-               <number>20</number>
+               <number>4</number>
               </property>
               <item alignment="Qt::AlignmentFlag::AlignHCenter">
                <widget class="QPushButton" name="sidebarArchivesButton">
@@ -586,24 +590,11 @@ QToolTip { background: #f8f8f6; color: #292929; border: 1px solid #cececa; borde
                 </property>
                 <property name="sizeHint" stdset="0">
                  <size>
-                  <width>40</width>
+                  <width>0</width>
                   <height>20</height>
                  </size>
                 </property>
                </spacer>
-              </item>
-              <item>
-               <widget class="QPushButton" name="exportButton">
-                <property name="minimumSize">
-                 <size>
-                  <width>50</width>
-                  <height>36</height>
-                 </size>
-                </property>
-                <property name="text">
-                 <string>Export</string>
-                </property>
-               </widget>
               </item>
              </layout>
             </item>
@@ -615,11 +606,24 @@ QToolTip { background: #f8f8f6; color: #292929; border: 1px solid #cececa; borde
               <widget class="QWidget" name="sidebarArchivesPage">
                <layout class="QVBoxLayout" name="verticalLayout_3">
                 <item>
-                 <widget class="QLabel" name="archiveCount">
-                  <property name="text">
-                   <string>0 snapshots</string>
-                  </property>
-                 </widget>
+                  <layout class="QHBoxLayout" name="snapshotActionsLayout" stretch="1,0,0">
+                    <item>
+                    <widget class="QLabel" name="archiveCount">
+                      <property name="text"><string>0 snapshots</string></property>
+                    </widget>
+                    </item>
+                    <item>
+                    <widget class="QPushButton" name="selectSnapshotsButton">
+                      <property name="text"><string>Select</string></property>
+                      <property name="checkable"><bool>true</bool></property>
+                    </widget>
+                    </item>
+                    <item>
+                     <widget class="QPushButton" name="exportButton">
+                      <property name="text"><string>Export</string></property>
+                     </widget>
+                    </item>
+                  </layout>
                 </item>
                 <item>
                  <widget class="QLineEdit" name="searchInput">
@@ -633,6 +637,13 @@ QToolTip { background: #f8f8f6; color: #292929; border: 1px solid #cececa; borde
                    <bool>true</bool>
                   </property>
                  </widget>
+                </item>
+                <item>
+                  <widget class="QPushButton" name="deleteSnapshotsButton">
+                    <property name="visible"><bool>false</bool></property>
+                    <property name="enabled"><bool>false</bool></property>
+                    <property name="text"><string>Delete selected</string></property>
+                  </widget>
                 </item>
                 <item>
                  <widget class="QListWidget" name="snapshotList">
@@ -1470,7 +1481,10 @@ QToolTip { background: #f8f8f6; color: #292929; border: 1px solid #cececa; borde
   <tabstop>statisticsButton</tabstop>
   <tabstop>settingsButton</tabstop>
   <tabstop>savePageButton</tabstop>
+  <tabstop>selectSnapshotsButton</tabstop>
+  <tabstop>exportButton</tabstop>
   <tabstop>searchInput</tabstop>
+  <tabstop>deleteSnapshotsButton</tabstop>
   <tabstop>snapshotList</tabstop>
   <tabstop>sidebarToggle</tabstop>
   <tabstop>pageButton</tabstop>
