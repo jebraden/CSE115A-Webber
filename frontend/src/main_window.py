@@ -39,11 +39,13 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QFileDialog,
     QMessageBox,
+    QVBoxLayout,
 )
 
 from .archive_viewer import ArchiveViewer
 from .archive_service import ArchiveServiceBase, ArchiveDocument, FileInfo
 from .bookmarks.bookmark_sidebar import BookmarkSidebar
+from .calendar.calendar import CalendarView
 from .bookmarks.bookmark_dialogs import (
     NewBookmarkDialog,
     RenameBookmarkDialog,
@@ -218,6 +220,7 @@ class MainWindow(QMainWindow):
         self._navigation = QButtonGroup(self)
         self._navigation.setExclusive(True)
         self._navigation.addButton(u.archivesButton)
+        self._navigation.addButton(u.calendarButton)
         self._navigation.addButton(u.statisticsButton)
         self._navigation.addButton(u.settingsButton)
         self._themes = QButtonGroup(self)
@@ -235,6 +238,9 @@ class MainWindow(QMainWindow):
         self._content_modes.addButton(u.rawButton)
         u.archivesButton.clicked.connect(
             lambda: u.mainStack.setCurrentWidget(u.archivesPage)
+        )
+        u.calendarButton.clicked.connect(
+            lambda: u.mainStack.setCurrentWidget(u.calendarPage)
         )
         u.statisticsButton.clicked.connect(
             lambda: u.mainStack.setCurrentWidget(u.statisticsPage)
@@ -273,6 +279,13 @@ class MainWindow(QMainWindow):
             self._delete_bookmark_dialog
         )
         u.sidebarStack.addWidget(self._bookmark_sidebar)
+
+        # Initialize calendar view widget
+        self._calendar_view = CalendarView(self._service)
+        self._calendar_view.snapshot_opened.connect(self._on_calendar_snapshot_opened)
+        calendar_layout = QVBoxLayout(u.calendarPage)
+        calendar_layout.setContentsMargins(0, 0, 0, 0)
+        calendar_layout.addWidget(self._calendar_view)
 
         self.capture_progress = QProgressBar(u.sidebarArchivesPage)
         self.capture_progress.setRange(0, 0)
@@ -864,6 +877,15 @@ class MainWindow(QMainWindow):
             )
         else:
             self.statusBar().showMessage("Invalid bookmark.")
+
+    def _on_calendar_snapshot_opened(self, snapshot):
+        """Handle snapshot opened from calendar view."""
+        u = self.ui
+        # Switch back to archives page (first tab)
+        u.mainStack.setCurrentWidget(u.archivesPage)
+        u.archivesButton.setChecked(True)
+        # Open the snapshot
+        self.open_in_tab(snapshot)
 
     def _file_info_result(self, request_id, file_info):
         """Got file info, now open snapshot and navigate to file."""
