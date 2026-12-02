@@ -12,6 +12,9 @@ estimate_hours: 4
 Add frontend support for interfacing with the previously added bookmark
 endpoints.
 
+For some reason, the tasks thing broke and so I have to commit this on another
+branch.
+
 ## Specs
 - Allow creating bookmarks
 - Allow searching and using bookmarks
