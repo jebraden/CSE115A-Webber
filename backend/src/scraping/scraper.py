@@ -619,7 +619,7 @@ class PageScraper:
             url = urls.pop(0)
             # link was found earlier in the queue
             if url in self.saved_urls:
-                print(f"skipping {url} as we already saved it!")
+                logger.warning(f"Process-Hyperlinks: skipping {url} as we already saved it!")
                 continue
 
             scraper = PageScraper(
@@ -647,7 +647,7 @@ class PageScraper:
 
             if res is None:
                 logger.warning(
-                    f"Skipping url: {url}. Failed to download page content"
+                    f"Process-Hyperlinks: Skipping url: {url}. Failed to download page content"
                 )
                 continue
             processed.add(url)
@@ -661,7 +661,7 @@ class PageScraper:
         ]
         urls = set()
 
-        logger.debug("Processing hyperlinks")
+        logger.debug("Gathering hyperlinks")
 
         for selector, attr in search_targets:
             elements = page.locator(selector)
