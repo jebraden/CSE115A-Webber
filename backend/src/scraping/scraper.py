@@ -885,20 +885,6 @@ class HyperlinkRules:
         return self._top_domain_only
 
 
-class HyperlinkManager:
-    hyperlinks: list # to function like a queue
-    def __init__(scraper: PageScraper):
-        self.scraper = scraper
-
-    def pop_hyperlink():
-        return hyperlinks.remove(0)
-
-    def add_hyperlinks(links: list):
-        """ Should be a batch of links from the same depth level """
-
-
-
-
 
 
 if __name__ == "__main__":
@@ -910,6 +896,7 @@ if __name__ == "__main__":
     conn.commit()
     print("Created db")
     url = "https://oxylabs.io/blog/playwright-web-scraping"
-    s = PageScraper(db_conn=conn, debug=True)
+    rules = HyperlinkRules(max_depth=2)
+    s = PageScraper(db_conn=conn, debug=True, hyperlink_rules=rules)
     asyncio.run(s.archive_page(url))
     print("Finished all jobs!")
