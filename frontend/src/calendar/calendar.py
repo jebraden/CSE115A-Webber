@@ -45,6 +45,7 @@ import functools
 from .calendar_ui import Ui_Calendar
 from ..archive_service import ArchiveServiceBase, Snapshot
 from ..util.queryparse import QuerySyntaxError
+from ..themes import OFF_WHITE, NEAR_BLACK
 
 
 def _compose(top: QColor, bottom: QColor):
@@ -89,6 +90,7 @@ class _Calendar(QTableWidget):
         self._month = month
         self._year = 1
         self._view: "CalendarView" = view
+        self._theme = "light"
 
         self._items: list[QTableWidgetItem] = []
         self._actions_ptr: list[QAction] = []
@@ -99,10 +101,13 @@ class _Calendar(QTableWidget):
         return QSize(edge, edge)
 
     def _color_for_day(self, day: int) -> QColor:
-        bg = self.palette().color(self.backgroundRole())
+        bg = QColor(OFF_WHITE) if self._theme == "light" else QColor(NEAR_BLACK)
         date = QDate(self._year, self._month, day + 1)
         bucket = self._view._results_by_day[date]
-        alpha = len(bucket) / self._view._most_snapshots_on_day
+        if self._view._most_snapshots_on_day == 0:
+            alpha = 0.0
+        else:
+            alpha = len(bucket) / self._view._most_snapshots_on_day
         return _compose(QColor.fromRgbF(bg.redF(), 0.5, bg.blueF(), alpha), bg)
 
     def refresh(self):
@@ -129,6 +134,11 @@ class _Calendar(QTableWidget):
 
     def set_year(self, year: int):
         self._year = year
+        self.refresh()
+
+    def set_theme(self, mode: str):
+        """Set the theme (light or dark) and refresh colors."""
+        self._theme = mode if mode in ("light", "dark") else "light"
         self.refresh()
 
     def _date_at_point(self, point: QPoint) -> QDate | None:
@@ -271,6 +281,12 @@ class CalendarView(Ui_Calendar, QWidget):
     def _refresh_calendars(self):
         for cal in self._calendars.values():
             cal.refresh()
+
+    def set_theme(self, mode: str):
+        """Set the theme (light or dark) and refresh all calendars."""
+        self._theme = mode if mode in ("light", "dark") else "light"
+        for cal in self._calendars.values():
+            cal.set_theme(self._theme)
 
     def _set_results_and_calculate_stats(self, infos: list[Snapshot]):
         self._first_result_date = None
