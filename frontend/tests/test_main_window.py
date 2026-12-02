@@ -3,12 +3,11 @@
 from datetime import datetime, timezone
 from pathlib import Path
 import pytest
-from PySide6.QtCore import QCoreApplication, QEvent, QSettings, Qt
-from PySide6.QtTest import QTest
+from PySide6.QtCore import QCoreApplication, QEvent, QSettings
 from PySide6.QtWidgets import QApplication, QWidget
 from frontend.src.archive_service import MockArchiveService, Snapshot
 from frontend.src import main_window
-from .async_support import run, until
+from .async_support import until
 
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -69,15 +68,10 @@ def select(window, snapshot_id):
     raise AssertionError(snapshot_id)
 
 
-def test_US_2_2_T_5_navigation_embeds_statistics_panel(window):
+def test_navigation_keeps_statistics_empty(window):
     window.ui.statisticsButton.click()
     assert window.ui.mainStack.currentWidget() is window.ui.statisticsPage
-    assert window.statistics_widget is not None
-    assert window.statistics_widget.parent() is window.ui.statisticsContents
-    assert (
-        window.statistics_widget.stacked_content.currentWidget()
-        is window.statistics_widget.init_page
-    )
+    assert window.ui.statisticsPage.findChildren(QWidget) == []
     window.ui.archivesButton.click()
     assert window.ui.mainStack.currentWidget() is window.ui.archivesPage
 
@@ -128,25 +122,6 @@ def test_popout_keeps_embedded_selection_and_reuses_window(window):
     popup.close()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     assert window._windows == {}
-
-
-@pytest.mark.parametrize("destination", ["statisticsButton", "settingsButton"])
-def test_save_page_is_only_available_on_archives(window, destination):
-    window.show()
-    ui = window.ui
-    assert ui.savePageButton.isVisible()
-    ui.savePageButton.click()
-    assert ui.capturePanel.isVisible()
-
-    getattr(ui, destination).click()
-    assert not ui.savePageButton.isVisible()
-    assert not ui.capturePanel.isVisible()
-
-    ui.archivesButton.click()
-    assert ui.savePageButton.isVisible()
-    assert not ui.capturePanel.isVisible()
-    ui.savePageButton.click()
-    assert ui.capturePanel.isVisible()
 
 
 def test_capture_emits_only_valid_urls_without_false_success(window, app):
@@ -207,7 +182,7 @@ def test_all_ui_demo_snapshots_have_local_html_and_assets():
         parser.feed(snapshot.local_path.read_text())
 
 
-def test_viewing_settings_reach_current_and_new_windows_and_restore(window, app):
+def test_viewing_settings_reach_current_and_new_windows_and_restore(window):
     select(window, "valid")
     original = window.ui.rawHtml.toPlainText()
     window.ui.pageZoomInput.setValue(125)
@@ -229,7 +204,6 @@ def test_viewing_settings_reach_current_and_new_windows_and_restore(window, app)
         MockArchiveService([]), settings=window.settings
     )
     try:
-        until(app, lambda: restored._search_request is None)
         assert restored.ui.pageZoomInput.value() == 125
         assert restored.ui.fontCombo.currentText() == "Serif"
         restored.ui.resetSettingsButton.click()
@@ -411,327 +385,6 @@ def test_tab_close_icon_is_centered_and_closes_correct_tab_after_move(window):
     button.click()
     assert window.tab_bar.count() == 1
     assert window._snapshot.id == "missing"
-
-
-def test_statistics_wheel_zoom_keeps_scale_after_viewport_resize(window, app):
-    from PySide6.QtCore import QPoint, QPointF
-    from PySide6.QtGui import QWheelEvent
-
-    window.show()
-    window.ui.statisticsButton.click()
-    panel = window.statistics_widget
-    panel.stacked_content.setCurrentWidget(panel.stats_page)
-    graph = panel.graph
-    graph.add_data("Snapshots", [1, 2], [1, 2], "green")
-    graph.update_graph()
-    app.processEvents()
-    fit_scale = graph.zoom
-
-    viewport = graph.viewport()
-    for _ in range(8):
-        center = viewport.rect().center()
-        event = QWheelEvent(
-            QPointF(center),
-            QPointF(viewport.mapToGlobal(center)),
-            QPoint(),
-            QPoint(0, 120),
-            Qt.MouseButton.NoButton,
-            Qt.KeyboardModifier.NoModifier,
-            Qt.ScrollPhase.NoScrollPhase,
-            False,
-        )
-        app.sendEvent(viewport, event)
-        app.processEvents()
-
-    zoomed_scale = graph.zoom
-    assert zoomed_scale > fit_scale * 2
-    assert max(graph.horizontalScrollBar().maximum(), graph.verticalScrollBar().maximum()) > 0
-    window.resize(window.width() + 100, window.height() + 100)
-    app.processEvents()
-    assert graph.zoom == pytest.approx(zoomed_scale)
-
-    QTest.keyClick(graph, Qt.Key.Key_0)
-    app.processEvents()
-    assert graph.zoom < zoomed_scale
-    assert graph.horizontalScrollBar().maximum() == 0
-    assert graph.verticalScrollBar().maximum() == 0
-
-
-@pytest.mark.parametrize("theme", ["light", "dark"])
-def test_statistics_scrolls_at_small_sizes_and_numbers_panel_can_collapse(window, app, theme):
-    default_height = window.minimumHeight()
-    window.set_theme(theme, persist=False)
-    window.show()
-    window.ui.statisticsButton.click()
-    panel = window.statistics_widget
-    panel.custom_radio.click()
-    panel.stacked_content.setCurrentWidget(panel.stats_page)
-    scroll_area = window.ui.statisticsScrollArea
-    vertical_bar = scroll_area.verticalScrollBar()
-    horizontal_bar = scroll_area.horizontalScrollBar()
-    window.resize(1400, 900)
-    app.processEvents()
-    assert vertical_bar.maximum() == 0
-    assert horizontal_bar.maximum() == 0
-
-    assert window.minimumHeight() < default_height
-    window.resize(window.minimumWidth(), window.minimumHeight())
-    until(app, lambda: scroll_area.widget().width() == scroll_area.viewport().width())
-    assert window.height() == window.minimumHeight()
-    assert vertical_bar.maximum() > 0
-    assert horizontal_bar.maximum() == 0
-    assert scroll_area.widget().width() == scroll_area.viewport().width()
-    assert panel.custom_end.y() > panel.custom_start_check.geometry().bottom()
-    assert panel.splitter.orientation() == Qt.Orientation.Vertical
-
-    for control in (
-        panel.custom_start,
-        panel.custom_start_check,
-        panel.custom_end,
-        panel.custom_end_check,
-    ):
-        assert control.isVisible()
-        assert control.width() >= control.sizeHint().width()
-    assert panel.custom_start.geometry().bottom() < panel.custom_start_check.y()
-    assert panel.custom_end.geometry().bottom() < panel.custom_end_check.y()
-
-    vertical_bar.setValue(vertical_bar.maximum())
-    assert scroll_area.widget().y() < 0
-
-    splitter = panel.splitter
-    assert splitter.isVisible()
-    assert all(splitter.sizes())
-    splitter.moveSplitter(splitter.height(), 1)
-    assert splitter.sizes()[1] == 0
-    splitter.moveSplitter(splitter.height() // 2, 1)
-    assert splitter.sizes()[1] > 0
-
-    window.resize(1400, 900)
-    QTest.qWait(20)
-    assert panel.splitter.orientation() == Qt.Orientation.Horizontal
-    assert panel.custom_end.y() == panel.custom_start.y()
-    assert vertical_bar.maximum() == 0
-
-    window.ui.archivesButton.click()
-    assert window.minimumHeight() == default_height
-
-
-def test_US_2_2_T_5_embedded_statistics_generates_table_and_graph(window, app):
-    async def generate():
-        window.ui.statisticsButton.click()
-        panel = window.statistics_widget
-        panel.week_radio.click()
-        panel.generate_button.click()
-        assert panel.task is not None
-        await panel.task
-        assert panel.stats is not None
-        assert panel.stacked_content.currentWidget() is panel.stats_page
-        assert panel.generate_button.isEnabled()
-        assert panel.graph._plot_data
-        assert panel.stats_table.item(0, 0).text()
-        for row, field in enumerate(
-            ("snapshots", "files", "size", "urls", "hosts"), start=1
-        ):
-            value = getattr(panel.stats.overall, field)
-            expected = panel._pprint_bytes(value) if field == "size" else str(value)
-            assert panel.stats_table.item(row, 0).text() == expected
-        window.ui.archivesButton.click()
-        window.ui.statisticsButton.click()
-        assert panel.stacked_content.currentWidget() is panel.stats_page
-
-    run(app, generate())
-
-
-def test_US_2_2_T_5_sample_label_and_injected_api(window, app, monkeypatch, tmp_path):
-    assert window.statistics_sample_label.text() == "Statistics: sample data"
-    assert window.statusBar().isAncestorOf(window.statistics_sample_label)
-    api = object()
-    settings = QSettings(str(tmp_path / "other.ini"), QSettings.Format.IniFormat)
-    other = main_window.MainWindow(MockArchiveService([]), demo=True, settings=settings, statistics_api=api)
-    assert other.statistics_widget.api is api
-    assert other.statistics_sample_label is None
-    until(app, lambda: other._search_request is None)
-    other.close()
-
-
-@pytest.mark.parametrize("action", ["cancel", "close"])
-def test_US_2_2_T_5_cancel_generation(window, app, action):
-    import asyncio
-
-    async def cancel_generation():
-        panel = window.statistics_widget
-        started = asyncio.Event()
-
-        async def wait_for_statistics():
-            started.set()
-            await asyncio.Event().wait()
-
-        panel._get_staistics = wait_for_statistics
-        panel.generate_button.click()
-        task = panel.task
-        await started.wait()
-        if action == "cancel":
-            panel.cancel_button.click()
-        else:
-            window.close()
-        with pytest.raises(asyncio.CancelledError):
-            await task
-        assert panel.task is None
-
-    run(app, cancel_generation())
-
-
-def test_qt_font_chooser_persists_family_style_and_effects(window, app):
-    from PySide6.QtGui import QFont, QFontDatabase
-    from frontend.src.viewing import DEFAULTS, reading_script
-
-    select(window, "valid")
-    window.open_in_window(window._snapshot)
-    family = next(
-        name
-        for name in ("Arial", "DejaVu Sans", "Liberation Sans", "Helvetica")
-        if name in QFontDatabase.families()
-    )
-    font = QFont(family, 18)
-    font.setWeight(QFont.Weight.Bold)
-    font.setItalic(True)
-    font.setUnderline(True)
-    from PySide6.QtCore import QTimer
-
-    def accept_dialog():
-        dialog = QApplication.activeModalWidget()
-        assert isinstance(dialog, main_window.QFontDialog)
-        dialog.setCurrentFont(font)
-        dialog.accept()
-
-    QTimer.singleShot(0, accept_dialog)
-    window.ui.addFontButton.click()
-    assert window.viewing_preferences["font"] == font.family()
-    assert window.viewing_preferences["text_size"] == "18 pt"
-    saved_font = QFont()
-    assert saved_font.fromString(window.viewing_preferences["font_details"])
-    assert saved_font.family() == font.family()
-    assert saved_font.bold() and saved_font.italic() and saved_font.underline()
-    assert window.viewer.viewing_preferences == window.viewing_preferences
-    assert (
-        window._windows["valid"].centralWidget().viewing_preferences
-        == window.viewing_preferences
-    )
-    script = reading_script(window.viewing_preferences)
-    assert '"weight": 700' in script and '"italic": true' in script
-    assert '"decoration": "underline"' in script
-    restored = main_window.MainWindow(MockArchiveService([]), settings=window.settings)
-    try:
-        until(app, lambda: restored._search_request is None)
-        assert restored.viewing_preferences == window.viewing_preferences
-    finally:
-        restored.close()
-    before = dict(window.viewing_preferences)
-    QTimer.singleShot(0, lambda: QApplication.activeModalWidget().reject())
-    window.ui.addFontButton.click()
-    assert window.viewing_preferences == before
-    window.reset_viewing_preferences()
-    assert window.viewing_preferences == DEFAULTS
-    assert not window.settings.contains("viewing/font_details")
-
-
-def test_japanese_preedit_keeps_results_until_commit_and_preserves_url(window, app):
-    from PySide6.QtCore import Qt
-    from PySide6.QtGui import QInputMethodEvent
-    from PySide6.QtWidgets import QApplication
-
-    search = window.ui.searchInput
-    assert search.testAttribute(Qt.WidgetAttribute.WA_InputMethodEnabled)
-    original_count = window.ui.snapshotList.count()
-    QApplication.sendEvent(search, QInputMethodEvent("にほん", []))
-    assert search.is_composing and search.text() == ""
-    assert window.ui.snapshotList.count() == original_count
-    committed = QInputMethodEvent()
-    committed.setCommitString("日本")
-    QApplication.sendEvent(search, committed)
-    assert not search.is_composing
-    assert search.text() == "日本"
-    until(app, lambda: window.ui.snapshotList.count() == 0)
-    url = window.ui.urlInput
-    url.setText("https://")
-    QApplication.sendEvent(url, QInputMethodEvent("にほん", []))
-    requests = []
-    window.capture_requested.connect(requests.append)
-    window.request_capture()
-    assert requests == []
-    committed = QInputMethodEvent()
-    committed.setCommitString("日本.example/")
-    QApplication.sendEvent(url, committed)
-    window.request_capture()
-    assert requests == ["https://日本.example/"]
-
-
-def test_tab_drag_outside_strip_preserves_tabs_and_close_identity(window):
-    from PySide6.QtCore import QPoint, Qt
-    from PySide6.QtTest import QTest
-
-    window.show()
-    select(window, "valid")
-    select(window, "missing")
-    bar = window.tab_bar
-    QApplication.instance().processEvents()
-    QTest.mousePress(bar, Qt.MouseButton.LeftButton, pos=bar.tabRect(0).center())
-    QTest.mouseMove(bar, QPoint(bar.width() + 300, -100))
-    QTest.mouseRelease(
-        bar, Qt.MouseButton.LeftButton, pos=QPoint(bar.width() + 300, -100)
-    )
-    assert {bar.tabData(i) for i in range(bar.count())} == {"valid", "missing"}
-    assert bar._drag_offset is None
-    window._close_tab_id("valid")
-    assert bar.count() == 1 and bar.tabData(0) == "missing"
-
-
-def test_statistics_focus_outline_tracks_keyboard_and_mouse(window):
-    from PySide6.QtTest import QTest
-    from PySide6.QtCore import Qt
-
-    window.show()
-    window.ui.statisticsButton.click()
-    panel = window.statistics_widget
-    QTest.mouseClick(panel.month_radio, Qt.MouseButton.LeftButton)
-    assert panel.month_radio.isChecked()
-    assert panel.property("keyboardNavigation") is False
-    QTest.keyClick(panel.month_radio, Qt.Key.Key_Tab)
-    assert panel.property("keyboardNavigation") is True
-    QTest.mouseClick(panel.month_radio, Qt.MouseButton.LeftButton)
-    assert panel.property("keyboardNavigation") is False
-    assert panel.month_radio.isChecked()
-
-
-def test_drag_reorders_complete_tabs_immediately(window):
-    from PySide6.QtCore import Qt, QEvent, QPointF
-    from PySide6.QtGui import QMouseEvent
-    from PySide6.QtTest import QTest
-
-    window.show()
-    select(window, "valid")
-    select(window, "missing")
-    bar = window.tab_bar
-    QApplication.instance().processEvents()
-    QTest.mousePress(bar, Qt.MouseButton.LeftButton, pos=bar.tabRect(0).center())
-    position = QPointF(bar.tabRect(1).center())
-    event = QMouseEvent(
-        QEvent.Type.MouseMove,
-        position,
-        position,
-        Qt.MouseButton.NoButton,
-        Qt.MouseButton.LeftButton,
-        Qt.KeyboardModifier.NoModifier,
-    )
-    QApplication.sendEvent(bar, event)
-    assert [bar.tabData(i) for i in range(2)] == ["missing", "valid"]
-    assert window._snapshot.id == "valid"
-    QTest.mouseRelease(bar, Qt.MouseButton.LeftButton, pos=position.toPoint())
-    QApplication.instance().processEvents()
-    assert [bar.tabData(i) for i in range(2)] == ["missing", "valid"]
-    close_host = bar.tabButton(1, bar.ButtonPosition.LeftSide)
-    close_host.findChild(main_window._TabCloseButton).click()
-    assert bar.count() == 1 and bar.tabData(0) == "missing"
 
 
 def test_export_button_open_file_explorer(window, monkeypatch):

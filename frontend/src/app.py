@@ -47,7 +47,7 @@ def main(argv=None):
         service: ArchiveServiceBase
         if options.demo:
             service = MockArchiveService(UI_DEMO_SNAPSHOTS)
-            window = MainWindow(service, demo=True)
+            window = MainWindow(service)
         elif options.backend_url:
             base_url = options.backend_url
             service = ArchiveService(base_url)

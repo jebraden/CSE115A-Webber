@@ -2,8 +2,6 @@
 Line chart for the Webber statistics panel.
 """
 
-import math
-
 import matplotlib
 
 matplotlib.use("svg")
@@ -14,16 +12,6 @@ from PySide6.QtWidgets import QGraphicsView, QGraphicsScene
 from PySide6.QtSvgWidgets import QGraphicsSvgItem
 from PySide6.QtSvg import QSvgRenderer
 from typing import override, Any, NamedTuple
-from ..themes import (
-    OFF_WHITE,
-    NEAR_BLACK,
-    CHARCOAL,
-    PALE_GRAY,
-    WARM_GRAY_BORDER,
-    DARK_GRAY_BORDER,
-    OLIVE,
-    LIGHT_GREEN,
-)
 from collections.abc import Iterable
 from io import BytesIO
 
@@ -48,7 +36,9 @@ class LineChart(QGraphicsView):
         super().__init__(*args, **kwargs)
 
         self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
-        self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
+        self.setTransformationAnchor(
+            QGraphicsView.ViewportAnchor.AnchorUnderMouse
+        )
         self.setResizeAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
 
         self.setScene(QGraphicsScene())
@@ -58,23 +48,6 @@ class LineChart(QGraphicsView):
         self.x_label: str = ""
         self.y_label: str = ""
         self._plot_data: list[PlotData] = []
-        self._theme = "light"
-        self._zoom_factor = 1.0
-
-    def set_theme(self, mode: str):
-        self._theme = mode
-        if self._item is not None:
-            self.update_graph()
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        # Scrollbars can resize the viewport during a wheel zoom.
-        if self._zoom_factor == 1.0:
-            self._fit_graph()
-
-    def _fit_graph(self):
-        if self._item is not None:
-            self.fitInView(self._item, Qt.AspectRatioMode.KeepAspectRatio)
 
     def clear_data(self):
         """Clear this plots data.
@@ -83,7 +56,9 @@ class LineChart(QGraphicsView):
         """
         self._plot_data = []
 
-    def add_data(self, label: str, x_data: list[Any], y_data: list[Any], color: str):
+    def add_data(
+        self, label: str, x_data: list[Any], y_data: list[Any], color: str
+    ):
         """Add a new axis to the plot.
 
         Make sure to call `update_graph` to actually redraw the data.
@@ -100,25 +75,13 @@ class LineChart(QGraphicsView):
 
         This regenerates the actual graph image.
         """
-        dark = self._theme == "dark"
-        background = NEAR_BLACK if dark else OFF_WHITE
-        foreground = PALE_GRAY if dark else CHARCOAL
-        border = DARK_GRAY_BORDER if dark else WARM_GRAY_BORDER
-        accent = LIGHT_GREEN if dark else OLIVE
-        fig, ax = plt.subplots(layout="constrained")
-        fig.patch.set_facecolor(background)
-        ax.set_facecolor(background)
-        ax.tick_params(colors=foreground)
-        ax.xaxis.label.set_color(foreground)
-        ax.yaxis.label.set_color(foreground)
-        for spine in ax.spines.values():
-            spine.set_color(border)
+        fig, ax = plt.subplots()
         try:
             ax.set_title("")
             ax.set_xlabel(self.x_label)
             ax.set_ylabel(self.y_label)
             for label, x_data, y_data, color in self._plot_data:
-                ax.plot(x_data, y_data, color=accent, label=label)
+                ax.plot(x_data, y_data, color=color, label=label)
             # if self._plot_data:
             #     ax.legend()
 
@@ -135,19 +98,13 @@ class LineChart(QGraphicsView):
         self._item = QGraphicsSvgItem()
         self._item.setSharedRenderer(self._render)
         self.scene().addItem(self._item)
-        self.scene().setSceneRect(self._item.boundingRect())
-        self._zoom_factor = 1.0
-        self._fit_graph()
+        self.fitInView(self._item, Qt.AspectRatioMode.KeepAspectRatio)
 
     @override
     def keyPressEvent(self, event: QKeyEvent):
         """Handle key press event."""
         if event.text() == "0":
-            self._zoom_factor = 1.0
-            self._fit_graph()
-            event.accept()
-        else:
-            super().keyPressEvent(event)
+            self.resetTransform()
 
     @property
     def zoom(self) -> float:
@@ -156,18 +113,9 @@ class LineChart(QGraphicsView):
     @override
     def wheelEvent(self, event: QWheelEvent):
         """Handle mouse scroll events."""
-        delta = event.angleDelta().y() or event.pixelDelta().y()
-        if not delta:
-            event.ignore()
-            return
-
-        factor = ZOOM_FACTOR if delta > 0 else 1 / ZOOM_FACTOR
-        zoom = max(MIN_ZOOM, min(MAX_ZOOM, self._zoom_factor * factor))
-        if math.isclose(zoom, 1.0):
-            self._zoom_factor = 1.0
-            self._fit_graph()
+        if event.angleDelta().y() > 0:
+            if self.zoom * ZOOM_FACTOR <= MAX_ZOOM:
+                self.scale(ZOOM_FACTOR, ZOOM_FACTOR)
         else:
-            scale = zoom / self._zoom_factor
-            self._zoom_factor = zoom
-            self.scale(scale, scale)
-        event.accept()
+            if self.zoom / ZOOM_FACTOR >= MIN_ZOOM:
+                self.scale(1 / ZOOM_FACTOR, 1 / ZOOM_FACTOR)
