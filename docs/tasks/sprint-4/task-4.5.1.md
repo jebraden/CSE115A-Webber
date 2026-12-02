@@ -1,7 +1,7 @@
 ---
 id: task-4.5.1
 story: 4.5
-sprint: 5
+sprint: 4
 assignee: Alexander Rosenberg
 estimate_hours: 4
 ---
