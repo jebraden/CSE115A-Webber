@@ -16,7 +16,13 @@ from uuid import uuid4
 
 import httpx
 
-from ..api import APIError, WebberAPI
+from ..api import (
+    APIError,
+    Interval,
+    StatisticsLimitsResponse,
+    StatisticsResponse,
+    WebberAPI,
+)
 from ..integration_errors import InvalidArchiveResponse
 from .base import ArchiveServiceBase
 from .models import Snapshot, ArchiveDocument, Bookmark, FileInfo
@@ -97,6 +103,20 @@ class ArchiveService(ArchiveServiceBase):
             return asyncio.run(run(), loop_factory=asyncio.SelectorEventLoop)
 
         return await asyncio.wrap_future(self._http_workers.submit(request))
+
+    async def statistics(self, intervals: list[Interval]) -> StatisticsResponse:
+        return await self._network("_statistics", intervals)
+
+    async def statistics_limits(self) -> StatisticsLimitsResponse:
+        return await self._network("_statistics_limits")
+
+    @staticmethod
+    async def _statistics(api: WebberAPI, intervals: list[Interval]) -> StatisticsResponse:
+        return await api.statistics(intervals)
+
+    @staticmethod
+    async def _statistics_limits(api: WebberAPI) -> StatisticsLimitsResponse:
+        return await api.statistics_limits()
 
     async def search_snapshots(self, query: str) -> list[Snapshot]:
         """Search for snapshots matching the query.

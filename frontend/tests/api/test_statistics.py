@@ -57,7 +57,7 @@ class TestStatistics:
     @respx.mock
     async def test_statistics_success(self, api):
         # Mock the HTTP endpoint
-        respx.route(method="QUERY", path="/api/statistics").mock(
+        route = respx.route(method="QUERY", path="/api/statistics").mock(
             return_value=httpx.Response(
                 200,
                 json={
@@ -81,6 +81,15 @@ class TestStatistics:
         # Call the API
         intervals = [Interval(Timespec(10, 0), Timespec(20, 0))]
         result = await api.statistics(intervals)
+
+        assert json.loads(route.calls.last.request.content) == {
+            "intervals": [
+                {
+                    "start": {"sec": 10, "nsec": 0},
+                    "end": {"sec": 20, "nsec": 0},
+                }
+            ]
+        }
 
         # Verify the result
         assert len(result.statistics) == 1

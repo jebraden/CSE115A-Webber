@@ -19,8 +19,9 @@ from PySide6.QtCore import (
     Signal,
     QSettings,
     QTimer,
+    QPointF,
 )
-from PySide6.QtGui import QKeySequence, QShortcut, QIcon, QColor
+from PySide6.QtGui import QKeySequence, QShortcut, QIcon, QColor, QFont
 from PySide6.QtUiTools import QUiLoader
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -28,6 +29,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QLabel,
     QListWidgetItem,
+    QApplication,
     QMainWindow,
     QToolButton,
     QWidget,
@@ -35,6 +37,17 @@ from PySide6.QtWidgets import (
     QTabBar,
     QStackedWidget,
     QGraphicsDropShadowEffect,
+    QVBoxLayout,
+    QLineEdit,
+    QComboBox,
+    QListView,
+    QStyleFactory,
+    QProxyStyle,
+    QStyle,
+    QFrame,
+    QFontDialog,
+    QDialog,
+    QDialogButtonBox,
     QPushButton,
     QProgressBar,
     QFileDialog,
@@ -49,12 +62,133 @@ from .bookmarks.bookmark_dialogs import (
     RenameBookmarkDialog,
     BookmarkTargetType,
 )
-from .themes import stylesheet_for
+from .themes import (
+    BUTTON_CHARCOAL,
+    BUTTON_GRAY_BORDER,
+    DARK_SAGE,
+    LIGHT_GREEN,
+    LIGHT_MOSS,
+    OFF_WHITE,
+    OLIVE,
+    PALE_SAGE,
+    SAGE,
+    WARM_GRAY_BORDER,
+    stylesheet_for,
+)
 from .viewing import DEFAULTS, normalize_preferences
+from .fonts import FontLibrary
 from .integration_errors import error_text, snapshot_id
 from .api import ArchiveCancelledError
 
 logger = logging.getLogger(__name__)
+
+
+class _CompositionLineEdit(QLineEdit):
+    """Keep IME pre-edit native and filter only after a candidate is committed."""
+
+    compositionFinished = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.is_composing = False
+        self.setAttribute(Qt.WidgetAttribute.WA_InputMethodEnabled, True)
+        self.setInputMethodHints(Qt.InputMethodHint.ImhNone)
+
+    def inputMethodEvent(self, event):
+        was_composing = self.is_composing
+        self.is_composing = bool(event.preeditString()) or bool(event.commitString())
+        super().inputMethodEvent(event)
+        self.is_composing = bool(event.preeditString())
+        if was_composing or event.commitString():
+            if not self.is_composing:
+                self.compositionFinished.emit()
+
+
+class _OptionsStyle(QProxyStyle):
+    def styleHint(self, hint, option=None, widget=None, returnData=None):
+        if hint == QStyle.StyleHint.SH_ComboBox_Popup:
+            return 0
+        return super().styleHint(hint, option, widget, returnData)
+
+
+class _SettingsComboBox(QComboBox):
+    """Use a single painted popup surface, independent of native Qt themes."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._options_style = _OptionsStyle(QStyleFactory.create("Fusion"))
+        self._options_style.setParent(self)
+        self.setStyle(self._options_style)
+        view = QListView(self)
+        view.setFrameShape(QFrame.Shape.NoFrame)
+        view.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.setView(view)
+        self.view().window().setObjectName("settingsOptionsPopup")
+
+
+class _TabStyle(QProxyStyle):
+    def styleHint(self, hint, option=None, widget=None, returnData=None):
+        if hint == QStyle.StyleHint.SH_Widget_Animate:
+            return 0
+        return super().styleHint(hint, option, widget, returnData)
+
+
+class _ArchiveTabBar(QTabBar):
+    """Keep a dragged tab inside the tab strip instead of clipping it outside."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._drag_offset = None
+        self._drag_width = 0
+        self._drag_start = None
+        self._tab_style = _TabStyle(QStyleFactory.create("Fusion"))
+        self._tab_style.setParent(self)
+        self.setStyle(self._tab_style)
+
+    def mousePressEvent(self, event):
+        index = self.tabAt(event.position().toPoint())
+        if event.button() == Qt.MouseButton.LeftButton and index >= 0:
+            rect = self.tabRect(index)
+            self._drag_offset = event.position().x() - rect.left()
+            self._drag_width = rect.width()
+            self._drag_start = event.position().toPoint()
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if (
+            self._drag_offset is not None
+            and event.buttons() & Qt.MouseButton.LeftButton
+            and self.count()
+        ):
+            # Native tab sliding animates the painted border separately from
+            # the label/child widgets on some styles. Reorder the complete tab
+            # synchronously instead of entering that native animation path.
+            if (
+                event.position().toPoint() - self._drag_start
+            ).manhattanLength() < QApplication.startDragDistance():
+                event.accept()
+                return
+            left = max(0, self.tabRect(0).left())
+            right = min(self.width(), self.tabRect(self.count() - 1).right() + 1)
+            x = min(max(event.position().x(), left), right - 1)
+            y = min(max(event.position().y(), 0), self.height() - 1)
+            target = self.tabAt(QPointF(x, y).toPoint())
+            current = self.currentIndex()
+            if target >= 0 and target != current:
+                center = self.tabRect(target).center().x()
+                if (target > current and x >= center) or (
+                    target < current and x <= center
+                ):
+                    self.moveTab(current, target)
+                    self.setCurrentIndex(target)
+                    self.update()
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        super().mouseReleaseEvent(event)
+        self._drag_offset = None
 
 
 class _NumericInput(QSpinBox):
@@ -112,6 +246,12 @@ class _WindowLoader(QUiLoader):
         if parent is None and class_name == "QMainWindow":
             self.window.setObjectName(name)
             return self.window
+        if class_name in ("QLineEdit", "QComboBox"):
+            widget = (
+                _CompositionLineEdit if class_name == "QLineEdit" else _SettingsComboBox
+            )(parent)
+            widget.setObjectName(name)
+            return widget
         if class_name == "QSpinBox":
             widget = _NumericInput(parent)
             widget.setObjectName(name)
@@ -130,6 +270,7 @@ class MainWindow(QMainWindow):
         demo=False,
         settings=None,
         debounce_ms=200,
+        statistics_api=None,
     ):
         super().__init__()
         self.settings = (
@@ -176,6 +317,27 @@ class MainWindow(QMainWindow):
         u.capturePanel.hide()
         u.captureOptionsPanel.hide()
 
+        # Embed task 2.4.1 in the existing navigation instead of a separate window.
+        self.statistics_widget = None
+        statistics_layout = u.statisticsContents.layout()
+        demo_statistics = demo and statistics_api is None
+        if demo_statistics:
+            from .statistics.mock_api import MockWebberAPI
+
+            statistics_api = MockWebberAPI()
+        if statistics_api is not None:
+            from .statistics.statistics import StatisticsWidget
+
+            self.statistics_widget = StatisticsWidget(statistics_api, u.statisticsContents)
+            statistics_layout.addWidget(self.statistics_widget)
+            u.statisticsScrollArea.installEventFilter(self)
+        else:
+            statistics_layout.addWidget(
+                QLabel(
+                    "Statistics are unavailable until the backend is connected.",
+                    u.statisticsContents,
+                )
+            )
         self._light_stylesheet = self.styleSheet()
         self.setStyleSheet(stylesheet_for(self._light_stylesheet, "light"))
         self.viewer = ArchiveViewer(u.webViewHost)
@@ -187,7 +349,7 @@ class MainWindow(QMainWindow):
         self._browser_pages.addWidget(self._idle_viewer)
         self._tabs = {}
         self._active_tab_id = None
-        self.tab_bar = QTabBar(u.archiveTabsHost)
+        self.tab_bar = _ArchiveTabBar(u.archiveTabsHost)
         self.tab_bar.setAccessibleName("Open archives")
         self.tab_bar.setTabsClosable(False)
         self.tab_bar.setMovable(True)
@@ -212,8 +374,12 @@ class MainWindow(QMainWindow):
         u.sidebarToggle.toggled.connect(self.set_sidebar_visible)
         u.workspaceSplitter.setStretchFactor(0, 0)
         u.workspaceSplitter.setStretchFactor(1, 1)
-        u.snapshotList.setSelectionMode(
-            QAbstractItemView.SelectionMode.SingleSelection
+        u.snapshotList.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        u.snapshotList.setVerticalScrollMode(
+            QAbstractItemView.ScrollMode.ScrollPerPixel
+        )
+        u.snapshotList.setHorizontalScrollMode(
+            QAbstractItemView.ScrollMode.ScrollPerPixel
         )
         self._navigation = QButtonGroup(self)
         self._navigation.setExclusive(True)
@@ -239,6 +405,8 @@ class MainWindow(QMainWindow):
         u.statisticsButton.clicked.connect(
             lambda: u.mainStack.setCurrentWidget(u.statisticsPage)
         )
+        self._default_minimum_height = self.minimumHeight()
+        u.mainStack.currentChanged.connect(self._update_main_page)
         u.savePageButton.toggled.connect(self._focus_capture)
         u.cancelCaptureButton.clicked.connect(self.cancel_capture)
         u.captureButton.clicked.connect(self.request_capture)
@@ -292,6 +460,8 @@ class MainWindow(QMainWindow):
         u.crawlEnabledCheck.toggled.connect(self._capture_input_changed)
         u.crawlDepthInput.valueChanged.connect(self._capture_input_changed)
         u.crawlSameDomainCheck.toggled.connect(self._capture_input_changed)
+        u.searchInput.compositionFinished.connect(self.search)
+        self._update_main_page()
         u.snapshotList.currentItemChanged.connect(self._select_item)
         u.snapshotList.itemChanged.connect(self._snapshot_check_changed)
         u.selectSnapshotsButton.toggled.connect(self._set_snapshot_selection_mode)
@@ -332,26 +502,35 @@ class MainWindow(QMainWindow):
         self._popout_shortcut.activated.connect(
             lambda: self.open_in_window(self._snapshot)
         )
-        u.previewLabel = QLabel(
-            "Sample archives" if demo else "Local archives"
-        )
+        u.previewLabel = QLabel("Sample archives" if demo else "Local archives")
         u.previewLabel.setObjectName("previewLabel")
         self.statusBar().addPermanentWidget(u.previewLabel)
-        self.set_theme(
-            self.settings.value("appearance/theme", "light"), persist=False
-        )
+        if demo_statistics:
+            self.statistics_sample_label = QLabel("Statistics: sample data")
+            self.statistics_sample_label.setObjectName("statisticsSampleLabel")
+            self.statusBar().addPermanentWidget(self.statistics_sample_label)
+        else:
+            self.statistics_sample_label = None
+        self.set_theme(self.settings.value("appearance/theme", "light"), persist=False)
         self._viewing_controls = {
             "zoom": u.pageZoomInput,
             "text_size": u.textSizeInput,
             "font": u.fontCombo,
             "spacing": u.lineSpacingCombo,
         }
+        self._font_library = FontLibrary(self.settings)
+        for family in self._font_library.families():
+            if u.fontCombo.findText(family) < 0:
+                u.fontCombo.addItem(family)
+        self._font_details = self.settings.value("viewing/font_details", "")
         saved = normalize_preferences(
             {
                 key: self.settings.value("viewing/" + key, default)
                 for key, default in DEFAULTS.items()
             }
         )
+        if u.fontCombo.findText(saved["font"]) < 0:
+            u.fontCombo.addItem(saved["font"])
         for key, combo in self._viewing_controls.items():
             self._set_control_value(combo, saved[key])
             signal = (
@@ -379,9 +558,22 @@ class MainWindow(QMainWindow):
             )
 
         self._update_stepper_buttons()
+        u.addFontButton.clicked.connect(self.choose_reading_font)
+        u.fontCombo.currentTextChanged.connect(self._clear_font_details)
         u.resetSettingsButton.clicked.connect(self.reset_all_settings)
         self.update_viewing_preferences(persist=False)
         self.search()
+
+    def _update_main_page(self):
+        u = self.ui
+        page = u.mainStack.currentWidget()
+        on_archives = page is u.archivesPage
+        if not on_archives:
+            u.savePageButton.setChecked(False)
+        u.savePageButton.setVisible(on_archives)
+        self.setMinimumHeight(
+            280 if page is u.statisticsPage else self._default_minimum_height
+        )
 
     def _start_task(self, coroutine, on_result, on_error):
         task = asyncio.get_event_loop().create_task(coroutine)
@@ -442,13 +634,63 @@ class MainWindow(QMainWindow):
             decrease.setEnabled(spin.value() > spin.minimum())
             increase.setEnabled(spin.value() < spin.maximum())
 
-    def update_viewing_preferences(self, *_args, persist=True):
-        self.viewing_preferences = normalize_preferences(
-            {
-                key: self._control_value(combo)
-                for key, combo in self._viewing_controls.items()
+    def _clear_font_details(self):
+        self._font_details = ""
+        self.settings.remove("viewing/font_details")
+        self.update_viewing_preferences()
+
+    def choose_reading_font(self):
+        current = QFont()
+        if not self._font_details or not current.fromString(self._font_details):
+            generic = {
+                "Sans serif": "sans-serif",
+                "Serif": "serif",
+                "Monospace": "monospace",
             }
+            current.setFamily(
+                generic.get(
+                    self.ui.fontCombo.currentText(), self.ui.fontCombo.currentText()
+                )
+            )
+        current.setPointSize(self.ui.textSizeInput.value())
+        dialog = QFontDialog(current, self)
+        # macOS's native font panel has no accept button. Use Qt's complete
+        # dialog so adding a saved dropdown entry is an explicit action.
+        dialog.setOption(QFontDialog.FontDialogOption.DontUseNativeDialog, True)
+        dialog.setWindowTitle("Add font to Webber")
+        buttons = dialog.findChild(QDialogButtonBox)
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Add font")
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            dialog.deleteLater()
+            return
+        font = dialog.selectedFont()
+        dialog.deleteLater()
+        size = min(
+            max(font.pointSize(), self.ui.textSizeInput.minimum()),
+            self.ui.textSizeInput.maximum(),
         )
+        font.setPointSize(size)
+        self.ui.fontCombo.blockSignals(True)
+        if self.ui.fontCombo.findText(font.family()) < 0:
+            self.ui.fontCombo.addItem(font.family())
+        self.ui.fontCombo.setCurrentText(font.family())
+        self.ui.fontCombo.blockSignals(False)
+        self.ui.textSizeInput.blockSignals(True)
+        self.ui.textSizeInput.setValue(size)
+        self.ui.textSizeInput.blockSignals(False)
+        self._font_library.remember(font.family())
+        self._font_details = font.toString()
+        self._update_stepper_buttons()
+        self.update_viewing_preferences()
+
+    def update_viewing_preferences(self, *_args, persist=True):
+        values = {
+            key: self._control_value(combo)
+            for key, combo in self._viewing_controls.items()
+        }
+        if self._font_details:
+            values["font_details"] = self._font_details
+        self.viewing_preferences = normalize_preferences(values)
         self._idle_viewer.apply_viewing_preferences(self.viewing_preferences)
         for tab in self._tabs.values():
             tab["viewer"].apply_viewing_preferences(self.viewing_preferences)
@@ -462,6 +704,8 @@ class MainWindow(QMainWindow):
             self.settings.sync()
 
     def reset_viewing_preferences(self):
+        self._font_details = ""
+        self.settings.remove("viewing/font_details")
         for key, combo in self._viewing_controls.items():
             combo.blockSignals(True)
             self._set_control_value(combo, DEFAULTS[key])
@@ -479,31 +723,23 @@ class MainWindow(QMainWindow):
         mode = mode if mode in ("light", "dark") else "light"
         self.theme = mode
         self.ui.sidebarToggle.setIcon(
-            QIcon(
-                str(
-                    Path(__file__).with_name("ui")
-                    / "icons"
-                    / f"sidebar-{mode}.svg"
-                )
-            )
+            QIcon(str(Path(__file__).with_name("ui") / "icons" / f"sidebar-{mode}.svg"))
         )
         self.setStyleSheet(stylesheet_for(self._light_stylesheet, mode))
         self._bookmark_sidebar.set_theme(mode)
+        if self.statistics_widget is not None:
+            self.statistics_widget.graph.set_theme(mode)
         close_icon = QIcon(
             str(Path(__file__).with_name("ui") / "icons" / f"close-{mode}.svg")
         )
         for button in self.findChildren(_TabCloseButton):
             button.setIcon(close_icon)
         foreground, background, border = (
-            ("#b6d1aa", "#1c1c1c", "#3b3b3b")
+            (LIGHT_GREEN, BUTTON_CHARCOAL, BUTTON_GRAY_BORDER)
             if mode == "dark"
-            else ("#566446", "#f8f8f6", "#cececa")
+            else (OLIVE, OFF_WHITE, WARM_GRAY_BORDER)
         )
-        hover, focus = (
-            ("#293629", "#8ca37b")
-            if mode == "dark"
-            else ("#e9ecdf", "#879b76")
-        )
+        hover, focus = (DARK_SAGE, LIGHT_MOSS) if mode == "dark" else (PALE_SAGE, SAGE)
         self.popout.setStyleSheet(
             f"QToolButton {{ color: {foreground}; background: {background}; border: 1px solid {border}; border-radius: 8px; }}"
             f"QToolButton:hover, QToolButton:focus {{ background: {hover}; border-color: {focus}; }}"
@@ -526,7 +762,8 @@ class MainWindow(QMainWindow):
 
     def request_capture(self):
         if (
-            self._closed
+            self.ui.urlInput.is_composing
+            or self._closed
             or self._capture_request is not None
             or not self.ui.captureButton.isEnabled()
         ):
@@ -644,12 +881,15 @@ class MainWindow(QMainWindow):
         self._update_delete_button()
 
     def _schedule_search(self):
+        if self.ui.searchInput.is_composing:
+            self._debounce.stop()
+            return
         self._invalidate_search()
         self.ui.archiveCount.setText("Searching…")
         self._debounce.start()
 
     def search(self, *_):
-        if self._closed:
+        if self._closed or self.ui.searchInput.is_composing:
             return
         self._debounce.stop()
         self._invalidate_search()
@@ -1299,6 +1539,21 @@ class MainWindow(QMainWindow):
             )
 
     def eventFilter(self, obj, event):
+        u = self.ui
+        if obj is u.statisticsScrollArea and event.type() == QEvent.Type.Resize:
+            margins = u.statisticsContents.layout().contentsMargins()
+            available_width = (
+                event.size().width()
+                - u.statisticsScrollArea.verticalScrollBar().sizeHint().width()
+                - margins.left()
+                - margins.right()
+            )
+            if self.statistics_widget.reflow(available_width):
+                layout = u.statisticsContents.layout()
+                layout.invalidate()
+                layout.activate()
+                # Recalculate the scroll range after the content lays out again.
+                QApplication.postEvent(obj, QEvent(QEvent.Type.LayoutRequest))
         snapshots = self.ui.snapshotList
         if obj is snapshots.viewport():
             if event.type() in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick):
@@ -1377,6 +1632,8 @@ class MainWindow(QMainWindow):
         close_service = getattr(self._service, "close", None)
         if close_service is not None:
             close_service()
+        if self.statistics_widget is not None:
+            self.statistics_widget._handle_cancel()
         for window in list(self._windows.values()):
             window.close()
         super().closeEvent(event)
