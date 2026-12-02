@@ -14,6 +14,7 @@ from .archive_service import (
     MockArchiveService,
     ArchiveServiceBase,
     UI_DEMO_SNAPSHOTS,
+    DEMO_BOOKMARKS,
 )
 from .api import WebberAPI
 from .backend import WebberBackend, Ready, BackendUnavailable
@@ -46,8 +47,11 @@ def main(argv=None):
         nonlocal window, backend
         service: ArchiveServiceBase
         if options.demo:
-            service = MockArchiveService(UI_DEMO_SNAPSHOTS)
-            window = MainWindow(service)
+            service = MockArchiveService(
+                UI_DEMO_SNAPSHOTS,
+                DEMO_BOOKMARKS,
+            )
+            window = MainWindow(service, demo=True)
         elif options.backend_url:
             base_url = options.backend_url
             service = ArchiveService(base_url)
@@ -69,8 +73,6 @@ def main(argv=None):
     try:
         QtAsyncio.run(start(), handle_sigint=True)
     finally:
-        if window is not None:
-            window.close()
         if backend is not None:
             asyncio.run(backend.aclose())
     return 0

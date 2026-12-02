@@ -161,7 +161,7 @@ def test_4_6_2_cancel_capture_then_save_and_reopen_offline(tmp_path, monkeypatch
                     await until(pending_response.is_set)
                     if recursive:
                         assert len(child_requests) == 2
-                        assert list((tmp_path / "archives").rglob("child-*.html"))
+                        await until(lambda: list((tmp_path / "archives").rglob("child-*.html")))
                     window.ui.cancelCaptureButton.click()
                     assert window.ui.captureStatus.text() == "Cancelling…"
                     await until(lambda: window._capture_request is None, timeout=8)

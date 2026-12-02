@@ -139,7 +139,9 @@ class RequestManager:
         if job_id is None:
             return self.bad_request("Expected job_id in UUID format.")
         if self._archive_jobs is None:
-            return self.internal_server_error("Archive cancellation is unavailable.")
+            return self.internal_server_error(
+                "Archive cancellation is unavailable."
+            )
         job = self._archive_jobs.register(job_id)
         if job is None:
             return self.bad_request("This archive job ID is already active.")
@@ -170,7 +172,9 @@ class RequestManager:
         self, url: str, rules: HyperlinkRules, *, job: ArchiveJob | None = None
     ) -> tuple[dict, int]:
         scraper = PageScraper(
-            db_conn=self.db, hyperlink_rules=rules, defer_commit=job is not None
+            db_conn=self.db,
+            hyperlink_rules=rules,
+            defer_commit=job is not None,
         )
         try:
             if job is None:
@@ -182,7 +186,9 @@ class RequestManager:
         except asyncio.CancelledError:
             self.db.rollback()
             if not scraper.discard_files():
-                return {"message": "Cancelled. Some partial files could not be removed."}, 409
+                return {
+                    "message": "Cancelled. Some partial files could not be removed."
+                }, 409
             return {"message": "Cancelled."}, 409
         except TimeoutError, ScrapeTimeout:
             self.db.rollback()
@@ -934,13 +940,19 @@ class RequestManager:
         tmp_archive, status = self._gen_temp_archive(to_archive)
         match status:
             case 400:
-                return self.bad_request("The provided archive options supplied an invalid or malicious option/snapshot-id")
+                return self.bad_request(
+                    "The provided archive options supplied an invalid or malicious option/snapshot-id"
+                )
             case 404:
-                return self.not_found("The provided archive option was not found as a snapshot-id")
+                return self.not_found(
+                    "The provided archive option was not found as a snapshot-id"
+                )
             case 200:
-                return ({"res": tmp_archive, "option": to_archive}, status) 
+                return ({"res": tmp_archive, "option": to_archive}, status)
             case _:
-                return self.internal_server_error("Encountered unexpected error producing the zip archive!")
+                return self.internal_server_error(
+                    "Encountered unexpected error producing the zip archive!"
+                )
 
     def _build_url(self, row) -> str:
         params = json.loads(row["request_parameters"])
@@ -1091,7 +1103,6 @@ class RequestManager:
         conditions.append(f"{sql_name} REGEXP ?")
         values.append(raw_pattern)
 
-
     def _file_from_row(self, row: dict) -> tuple[dict, int]:
         file_id = row["id"]
         disk_path = row["on_disk_path"]
@@ -1164,10 +1175,12 @@ class RequestManager:
             "hosts": hosts,
         }
 
-    def _gen_temp_archive(self, to_archive: str) -> tuple[BinaryIO, int]:
+    def _gen_temp_archive(
+        self, to_archive: str
+    ) -> tuple[BinaryIO | None, int]:
         """
-            Callers must eventually close the returned TempFile,
-            or propogate that responsibility
+        Callers must eventually close the returned TempFile,
+        or propogate that responsibility
         """
         if self._malicious_id(to_archive):
             return (None, 400)
@@ -1198,21 +1211,23 @@ class RequestManager:
                 for root, dirs, files in os.walk(path):
                     at_base = root == BASE_DIR
                     for filename in files:
-                        # Because of how files are stored, archive.db (our db) 
+                        # Because of how files are stored, archive.db (our db)
                         # is the only db file that can be in the BASE_DIR
                         # Thus we know a db file there is ours and should not be included
                         # DB included if needed separately as seen above.
                         if at_base and ".db" in filename:
                             continue
-                        path = os.path.join(root, filename)
-                        zip_path = os.path.relpath(path, BASE_DIR)
-                        zip_file.write(path, zip_path)
+                        cur_path = os.path.join(root, filename)
+                        zip_path = os.path.relpath(cur_path, BASE_DIR)
+                        zip_file.write(cur_path, zip_path)
 
             zip_archive.seek(0)
             return (zip_archive, 200)
         except Exception as e:
             zip_archive.close()
-            logger.warning(f"_gen_temp_archive: Encountered unexpected error {e}")
+            logger.warning(
+                f"_gen_temp_archive: Encountered unexpected error {e}"
+            )
             return (None, 500)
 
     def _temp_db_backup(self) -> BinaryIO:
@@ -1225,11 +1240,9 @@ class RequestManager:
             self.db.backup(dest_db)
         return tmp_file
 
-
-
-    def _malicious_id(self, snapshot_id:str) -> bool:
+    def _malicious_id(self, snapshot_id: str) -> bool:
         return not snapshot_id or "/" in snapshot_id or "." in snapshot_id
-       
+
     def internal_server_error(self, msg: str) -> tuple[dict, int]:
         return ({"message": f"Internal Server Error: {msg}"}, 500)
 

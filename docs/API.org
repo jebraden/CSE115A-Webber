@@ -167,16 +167,18 @@
     Content-Type: application/json
     #+begin_src json-ts
       {
-          // (string optional) What we want to be in our archive. Present in case archival wants to be extended to specific snapshots
+          // (string optional) What we want to be in our archive. Present in
+          // case archival wants to be extended to specific snapshots
           // default: "ALL"
-          // NOTE "ALL" refers to the entire web archive collection, including the db file!
+          // NOTE "ALL" refers to the entire web archive collection, including
+          // the db file!
           "archive": "ALL"
       }
     #+end_src
 *** Success Response
     Code: 200 \\
     Content-Type: application/zip \\
-    Content-Disposition: attatchment; filename="archive.zip"
+    Content-Disposition: attatchment; filename="archive_{archive}.zip"
 
     The response body contains the zip archive as binary data that gets streamed to the reciever.
 

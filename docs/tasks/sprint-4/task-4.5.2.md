@@ -1,7 +1,7 @@
 ---
 id: task-4.5.2
 story: 4.5
-sprint: 5
+sprint: 4
 assignee: Alexander Rosenberg
 estimate_hours: 4
 ---
@@ -24,5 +24,5 @@ endpoints.
 
 ## Acceptance criteria
 - Bookmarks can be created, searched, and deleted
-- Bookmarks can be edited (recreated behind the scenes)
+- Bookmarks can be edited
 - Tests written for any utility functions that end up being needed

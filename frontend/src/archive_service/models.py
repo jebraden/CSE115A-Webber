@@ -28,3 +28,37 @@ class ArchiveDocument:
     source: str
     local_path: Path | None = None
     url: str | None = None
+
+
+@dataclass(frozen=True)
+class Bookmark:
+    """A bookmark pointing to a snapshot or file.
+
+    Attributes:
+        id: Unique identifier for this bookmark
+        name: The bookmark's display name
+        snapshot_id: Optional ID of the snapshot this bookmark points to
+        file_id: Optional ID of the file this bookmark points to
+    """
+
+    id: str
+    name: str
+    snapshot_id: Optional[str] = None
+    file_id: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class FileInfo:
+    """Metadata about a file in an archive snapshot.
+
+    Attributes:
+        id: Unique file identifier
+        snapshot_id: The parent snapshot this file belongs to
+        url: The file's URL path within the archive
+        filename: Derived filename for display purposes
+    """
+
+    id: str
+    snapshot_id: str
+    url: str
+    filename: str = ""

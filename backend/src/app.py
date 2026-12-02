@@ -100,11 +100,10 @@ def create_app(
             archived = resp[0]["option"]
             constructed_name = f"archive_{archived}.zip"
             response = send_file(
-                # Not using keywords because it breaks for attachement_name (4th) and filename_or_fp (1st)
                 tmp_archive,
-                "application/zip",
-                True,
-                constructed_name,
+                mimetype="application/zip",
+                as_attachment=True,
+                download_name=constructed_name,
             )
             response.call_on_close(tmp_archive.close)
         return response, 200
