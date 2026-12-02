@@ -1,6 +1,7 @@
 """Abstract base class for archive service implementations."""
 
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
 from typing import Optional
 
 from .models import Snapshot, ArchiveDocument, Bookmark, FileInfo
@@ -23,6 +24,11 @@ class ArchiveServiceBase(ABC):
         Returns:
             List of matching Snapshot objects
         """
+        ...
+
+    @abstractmethod
+    async def delete_snapshots(self, snapshot_ids: Sequence[str]) -> None:
+        """Delete the requested snapshots as a batch, or raise on failure."""
         ...
 
     @abstractmethod

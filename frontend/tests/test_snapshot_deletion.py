@@ -9,8 +9,16 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox, QStyle, QStyleOptionViewItem
 
 from frontend.src.api import InternalServerError, WebberAPI
-from frontend.src.archive_list.service import UI_DEMO_SNAPSHOTS
+from frontend.src.archive_service import ArchiveService, UI_DEMO_SNAPSHOTS
+from frontend.tests.async_support import until
 from frontend.tests.test_main_window import app, select, window
+
+
+def _wait_for_archive_requests(window):
+    until(
+        QApplication.instance(),
+        lambda: window._delete_request is None and window._search_request is None,
+    )
 
 
 def _click_checkbox(snapshot_list, row):
@@ -90,9 +98,9 @@ def test_us_3_3_t_2_cancel_and_confirm_send_only_visible_checked_snapshot_ids(wi
     service_delete = window._service.delete_snapshots
     requests = []
 
-    def delete(snapshot_ids):
+    async def delete(snapshot_ids):
         requests.append(snapshot_ids)
-        service_delete(snapshot_ids)
+        await service_delete(snapshot_ids)
 
     monkeypatch.setattr(window._service, "delete_snapshots", delete)
     snapshots = window.ui.snapshotList
@@ -109,10 +117,13 @@ def test_us_3_3_t_2_cancel_and_confirm_send_only_visible_checked_snapshot_ids(wi
     assert window.ui.selectSnapshotsButton.text() == "Cancel"
 
     window.ui.searchInput.setText("missing.example")
+    window.search()
+    _wait_for_archive_requests(window)
     assert window.ui.deleteSnapshotsButton.text() == "Delete selected (1)"
     assert _answer_confirmation(window, "Delete") == [
         ("Permanently delete 1 snapshot?", QMessageBox.StandardButton.Cancel)
     ]
+    _wait_for_archive_requests(window)
     assert requests == [["missing"]]
     assert window.ui.selectSnapshotsButton.text() == "Select"
     assert window.ui.deleteSnapshotsButton.isHidden()
@@ -121,12 +132,14 @@ def test_us_3_3_t_2_cancel_and_confirm_send_only_visible_checked_snapshot_ids(wi
     assert window.tab_bar.count() == 0
     assert window.statusBar().currentMessage() == "Deleted 1 snapshot."
     window.ui.searchInput.clear()
+    window.search()
+    _wait_for_archive_requests(window)
     assert [snapshot.id for snapshot in window._snapshots] == ["valid"]
     assert snapshots.item(0).data(Qt.ItemDataRole.CheckStateRole) is None
 
 
 def test_us_3_3_t_2_batch_delete_failure_keeps_results_and_marks(window, monkeypatch):
-    def fail(snapshot_ids):
+    async def fail(snapshot_ids):
         raise RuntimeError("still archived")
 
     errors = []
@@ -139,6 +152,7 @@ def test_us_3_3_t_2_batch_delete_failure_keeps_results_and_marks(window, monkeyp
 
     _answer_confirmation(window, "Delete")
 
+    _wait_for_archive_requests(window)
     assert errors == [("Deletion failed", "Could not delete 2 snapshots.")]
     assert window.ui.selectSnapshotsButton.text() == "Cancel"
     assert window.ui.deleteSnapshotsButton.text() == "Delete selected (2)"
@@ -150,7 +164,9 @@ def test_us_3_3_t_2_batch_delete_failure_keeps_results_and_marks(window, monkeyp
 def test_us_3_3_t_2_shift_click_checks_range_without_opening_archive(window, monkeypatch, select_mode):
     monkeypatch.setattr(window._service, "_snapshots", UI_DEMO_SNAPSHOTS[:5])
     window.search()
+    _wait_for_archive_requests(window)
     window.show()
+    window.resize(1250, 1000)
     QApplication.processEvents()
     snapshots = window.ui.snapshotList
     start_row = 3 if select_mode else 0
@@ -188,6 +204,8 @@ def test_us_3_3_t_2_backspace_confirms_deletion_from_archive_list(window, select
     snapshots = window.ui.snapshotList
     search = window.ui.searchInput
     search.setText("e")
+    window.search()
+    _wait_for_archive_requests(window)
     search.setFocus()
     QApplication.processEvents()
 
@@ -207,6 +225,8 @@ def test_us_3_3_t_2_backspace_confirms_deletion_from_archive_list(window, select
         window, "Cancel", lambda: QTest.keyClick(search, Qt.Key.Key_Backspace)
     ) == []
     assert search.text() == ""
+    window.search()
+    _wait_for_archive_requests(window)
     assert snapshots.count() == 2
 
     snapshots.setFocus()
@@ -224,25 +244,29 @@ def test_us_3_3_t_2_backspace_confirms_deletion_from_archive_list(window, select
     assert _answer_confirmation(
         window, "Delete", lambda: QTest.keyClick(snapshots, Qt.Key.Key_Backspace)
     ) == confirmation
+    _wait_for_archive_requests(window)
     assert [snapshot.id for snapshot in window._snapshots] == ([] if select_mode else ["missing"])
     assert not window.ui.selectSnapshotsButton.isChecked()
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("status", [202, 500])
-async def test_us_3_3_t_2_batch_delete_client_uses_existing_endpoint(status):
+async def test_us_3_3_t_2_batch_delete_service_uses_existing_endpoint(status):
     def respond(request):
         assert request.method == "POST"
         assert request.url.path == "/snapshots/delete"
         assert json.loads(request.content) == {"ids": ["one", "two"]}
         return httpx.Response(status, json={"message": "Unable to delete"})
 
-    api = WebberAPI("http://webber.test")
-    await api.aclose()
-    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
-        api.client = client
+    def make_api(base_url, **options):
+        return WebberAPI(base_url, transport=httpx.MockTransport(respond), **options)
+
+    service = ArchiveService("http://webber.test", api_factory=make_api)
+    try:
         if status == 500:
             with pytest.raises(InternalServerError):
-                await api.delete_snapshots(["one", "two"])
+                await service.delete_snapshots(["one", "two"])
         else:
-            await api.delete_snapshots(["one", "two"])
+            await service.delete_snapshots(["one", "two"])
+    finally:
+        service.close()

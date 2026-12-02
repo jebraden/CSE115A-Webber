@@ -139,6 +139,7 @@ class MainWindow(QMainWindow):
         self._capture = self._cancel_request = None
         self._closed = False
         self._search_request = self._capture_request = None
+        self._delete_request = None
         self._bookmark_nav_request = None
         self._bookmark_create_request = None
         self._document_requests = {}
@@ -249,8 +250,9 @@ class MainWindow(QMainWindow):
         )
         self.retry_search_button.clicked.connect(self.search)
         self.retry_search_button.hide()
-        u.sidebarArchivesPage.layout().insertWidget(
-            2, self.retry_search_button
+        archive_layout = u.sidebarArchivesPage.layout()
+        archive_layout.insertWidget(
+            archive_layout.indexOf(u.snapshotList), self.retry_search_button
         )
 
         # Initialize bookmark sidebar widget
@@ -639,6 +641,7 @@ class MainWindow(QMainWindow):
             self._search_request.cancel()
             self._search_request = None
         self.ui.snapshotList.setEnabled(False)
+        self._update_delete_button()
 
     def _schedule_search(self):
         self._invalidate_search()
@@ -651,6 +654,7 @@ class MainWindow(QMainWindow):
         self._debounce.stop()
         self._invalidate_search()
         self.retry_search_button.hide()
+        self.statusBar().clearMessage()
         self.ui.archiveCount.setText("Searching…")
         query = self.ui.searchInput.text().strip()
         self._search_request = self._start_task(
@@ -667,6 +671,7 @@ class MainWindow(QMainWindow):
         self.ui.snapshotList.clear()
         self.ui.snapshotList.setEnabled(True)
         self.ui.archiveCount.setText("Could not load archives")
+        self._update_delete_button()
         self.retry_search_button.show()
         self.statusBar().showMessage(error_text(failure))
         logger.debug("Search failed", exc_info=failure)
@@ -716,7 +721,6 @@ class MainWindow(QMainWindow):
                     else "No archived webpages yet."
                 )
             )
-        self.statusBar().clearMessage()
 
     def _set_snapshot_selection_mode(self, active):
         u = self.ui
@@ -767,7 +771,11 @@ class MainWindow(QMainWindow):
     def _update_delete_button(self):
         count = len(self._checked_snapshot_ids())
         button = self.ui.deleteSnapshotsButton
-        button.setEnabled(count > 0)
+        button.setEnabled(
+            count > 0
+            and self._delete_request is None
+            and self.ui.snapshotList.isEnabled()
+        )
         button.setText(f"Delete selected ({count})" if count else "Delete selected")
 
     def _delete_checked_snapshots(self):
@@ -784,7 +792,11 @@ class MainWindow(QMainWindow):
         self._confirm_snapshot_deletion(snapshot_ids)
 
     def _confirm_snapshot_deletion(self, snapshot_ids):
-        if not snapshot_ids:
+        if (
+            not snapshot_ids
+            or self._delete_request is not None
+            or not self.ui.snapshotList.isEnabled()
+        ):
             return
         count = len(snapshot_ids)
         noun = "snapshot" if count == 1 else "snapshots"
@@ -800,13 +812,25 @@ class MainWindow(QMainWindow):
             return
 
         self.statusBar().clearMessage()
-        try:
-            self._service.delete_snapshots(snapshot_ids)
-        except Exception:
-            logger.exception("Could not delete snapshots")
-            QMessageBox.critical(self, "Deletion failed", f"Could not delete {count} {noun}.")
-            return
+        self._delete_request = self._start_task(
+            self._service.delete_snapshots(snapshot_ids),
+            lambda request, _: self._snapshots_deleted(snapshot_ids),
+            lambda request, error: self._snapshot_delete_error(count, noun, error),
+        )
+        self._update_delete_button()
 
+    def _snapshot_delete_error(self, count, noun, error):
+        self._delete_request = None
+        self._update_delete_button()
+        logger.error("Could not delete snapshots", exc_info=error)
+        QMessageBox.critical(
+            self, "Deletion failed", f"Could not delete {count} {noun}."
+        )
+
+    def _snapshots_deleted(self, snapshot_ids):
+        self._delete_request = None
+        count = len(snapshot_ids)
+        noun = "snapshot" if count == 1 else "snapshots"
         self.ui.selectSnapshotsButton.setChecked(False)
         for snapshot_id in snapshot_ids:
             self._close_tab_id(snapshot_id)
