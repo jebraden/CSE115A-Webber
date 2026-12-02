@@ -3,7 +3,7 @@
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .models import Snapshot
+from .models import Snapshot, Bookmark
 
 # Locate bundled sample HTML relative to this file.
 # This file is at: frontend/src/archive_service/demo.py
@@ -77,5 +77,24 @@ UI_DEMO_SNAPSHOTS: tuple[Snapshot, ...] = tuple(
         "https://plain.example/test-page",
         datetime(2026, 10, 26, 16, 0, tzinfo=timezone.utc),
         local_path=_DEMO_ROOT / "samples/minimal.html",
+    ),
+)
+
+# Demo bookmarks for UI development and testing, referencing DEMO_SNAPSHOTS
+DEMO_BOOKMARKS: tuple[Bookmark, ...] = (
+    Bookmark(
+        id="demo-bm-001",
+        name="UCSC Homepage",
+        snapshot_id="demo-001",
+    ),
+    Bookmark(
+        id="demo-bm-002",
+        name="Python Documentation",
+        snapshot_id="demo-002",
+    ),
+    Bookmark(
+        id="demo-bm-003",
+        name="Web Archives Article",
+        snapshot_id="demo-004",
     ),
 )

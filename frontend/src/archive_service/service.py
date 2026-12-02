@@ -18,7 +18,7 @@ import httpx
 from ..api import APIError, WebberAPI
 from ..integration_errors import InvalidArchiveResponse
 from .base import ArchiveServiceBase
-from .models import Snapshot, ArchiveDocument
+from .models import Snapshot, ArchiveDocument, Bookmark, FileInfo
 
 
 class ArchiveCapture:
@@ -116,7 +116,11 @@ class ArchiveService(ArchiveServiceBase):
         return await self._network("_search_snapshots", query)
 
     async def create_snapshot(
-        self, url: str, *, crawl: Optional[dict[str, bool | int]] = None, job_id: str = None
+        self,
+        url: str,
+        *,
+        crawl: Optional[dict[str, bool | int]] = None,
+        job_id: str = None,
     ) -> str:
         """Create a new archive snapshot of the given URL.
 
@@ -135,8 +139,111 @@ class ArchiveService(ArchiveServiceBase):
             APIError: On HTTP errors from the backend
         """
         return await self._network(
-            "_create_snapshot", url, crawl, job_id,
+            "_create_snapshot",
+            url,
+            crawl,
+            job_id,
             read_timeout=None if job_id is not None else 150,
+        )
+
+    async def search_bookmarks(self, query: str) -> list[Bookmark]:
+        """Search for bookmarks matching the query.
+
+        Performs a case-insensitive literal substring search against bookmark names.
+        Returns bookmarks sorted by name ascending.
+
+        Args:
+            query: Search string (name substring to match)
+
+        Returns:
+            List of matching Bookmark objects
+
+        Raises:
+            APIError: On HTTP errors from the backend
+            InvalidArchiveResponse: If the backend returns malformed data
+        """
+        return await self._network("_search_bookmarks", query)
+
+    async def create_bookmark(
+        self,
+        name: str,
+        *,
+        snapshot_id: Optional[str] = None,
+        file_id: Optional[str] = None,
+    ) -> str:
+        """Create a new bookmark pointing to a snapshot or file.
+
+        Args:
+            name: The bookmark's display name
+            snapshot_id: Optional ID of the snapshot this bookmark points to
+            file_id: Optional ID of the file this bookmark points to
+
+        Returns:
+            The ID of the newly created bookmark
+
+        Raises:
+            APIError: On HTTP errors from the backend
+            ValueError: If both snapshot_id and file_id are provided
+        """
+        return await self._network(
+            "_create_bookmark", name, snapshot_id, file_id
+        )
+
+    async def get_bookmark_info(self, bookmark_id: str) -> Bookmark:
+        """Get information about a specific bookmark.
+
+        Args:
+            bookmark_id: The ID of the bookmark to query
+
+        Returns:
+            Bookmark with id, name, snapshot_id, and file_id
+
+        Raises:
+            APIError: On HTTP errors from the backend
+            InvalidArchiveResponse: If the bookmark structure is invalid
+        """
+        return await self._network("_get_bookmark_info", bookmark_id)
+
+    async def delete_bookmark(self, bookmark_id: str) -> None:
+        """Delete a bookmark.
+
+        Args:
+            bookmark_id: The ID of the bookmark to delete
+
+        Raises:
+            APIError: On HTTP errors from the backend
+        """
+        await self._network("_delete_bookmark", bookmark_id)
+
+    async def update_bookmark(
+        self,
+        bookmark_id: str,
+        *,
+        name: Optional[str] = None,
+        snapshot_id: Optional[str] = None,
+        file_id: Optional[str] = None,
+    ) -> Bookmark:
+        """Update a bookmark's fields.
+
+        Only provided (not None) fields will be updated. Other fields are not
+        changed. The API enforces that only one of snapshot_id or file_id may
+        be passed.
+
+        Args:
+            bookmark_id: The ID of the bookmark to update
+            name: The new name of the bookmark
+            snapshot_id: The new snapshot the bookmark should point at
+            file_id: The new file the bookmark should point at
+
+        Returns:
+            The updated Bookmark object
+
+        Raises:
+            APIError: On HTTP errors from the backend
+            InvalidArchiveResponse: If the bookmark structure is invalid
+        """
+        return await self._network(
+            "_update_bookmark", bookmark_id, name, snapshot_id, file_id
         )
 
     async def load_archive(self, snapshot: Snapshot) -> ArchiveDocument:
@@ -156,6 +263,99 @@ class ArchiveService(ArchiveServiceBase):
             InvalidArchiveResponse: If the snapshot structure is invalid
         """
         return await self._network("_load_archive", snapshot)
+
+    async def get_snapshot_by_id(self, snapshot_id: str) -> Snapshot:
+        """Get a snapshot by its ID.
+
+        Args:
+            snapshot_id: The ID of the snapshot
+
+        Returns:
+            The Snapshot object
+
+        Raises:
+            APIError: On HTTP errors from the backend
+        """
+        return await self._network("_get_snapshot_by_id", snapshot_id)
+
+    async def get_file_info(self, file_id: str) -> FileInfo:
+        """Get information about a specific file in an archive.
+
+        Args:
+            file_id: The ID of the file
+
+        Returns:
+            FileInfo with metadata including parent snapshot ID
+
+        Raises:
+            APIError: On HTTP errors from the backend
+        """
+        return await self._network("_get_file_info", file_id)
+
+    async def load_file(self, file_id: str) -> ArchiveDocument:
+        """Load the content of a specific file.
+
+        Args:
+            file_id: The ID of the file to load
+
+        Returns:
+            ArchiveDocument with the file content and URL
+
+        Raises:
+            APIError: On HTTP errors from the backend
+        """
+        return await self._network("_load_file", file_id)
+
+    async def list_files(self, snapshot_id: str) -> list[FileInfo]:
+        """List all files in a snapshot with their metadata.
+
+        Args:
+            snapshot_id: The ID of the snapshot
+
+        Returns:
+            List of FileInfo objects for all files in the snapshot
+
+        Raises:
+            APIError: On HTTP errors from the backend
+        """
+        return await self._network("_list_files", snapshot_id)
+
+    def start_archive(
+        self, url: str, *, crawl: Optional[dict[str, bool | int]] = None
+    ):
+        """Start a new archive capture, returning an ArchiveCapture object.
+
+        Args:
+            url: The URL to archive
+            crawl: Optional crawl configuration
+
+        Returns:
+            ArchiveCapture object that can be cancelled
+        """
+        return ArchiveCapture(self, url, crawl, str(uuid4()))
+
+    async def cancel_archive(self, job_id: str) -> bool:
+        """Cancel an active archive job.
+
+        Args:
+            job_id: The job ID to cancel
+
+        Returns:
+            True if cancellation was successful, False if job not found
+        """
+        return await self._network("_cancel_archive", job_id)
+
+    async def export_archive(self, options: str, destination: str) -> str:
+        """Export archive(s) to the specified destination.
+
+        Args:
+            options: 'ALL' for all snapshots, or a specific snapshot ID
+            destination: Directory to export to
+
+        Returns:
+            Path to the exported file
+        """
+        return await self._network("_export_archive", options, destination)
 
     async def _search_snapshots(self, api, query: str) -> list[Snapshot]:
         """Internal method: search snapshots using the provided API client."""
@@ -196,10 +396,100 @@ class ArchiveService(ArchiveServiceBase):
         )
 
     async def _create_snapshot(
-        self, api, url: str, crawl: Optional[dict] = None
+        self, api, url: str, crawl: Optional[dict] = None, job_id: str = None
     ) -> str:
         """Internal method: create snapshot using the provided API client."""
-        return await api.create_snapshot(url, "GET", crawl=crawl)
+        if job_id is None:
+            return await api.create_snapshot(url, "GET", crawl=crawl)
+        return await api.create_snapshot(
+            url, "GET", crawl=crawl, job_id=job_id
+        )
+
+    async def _search_bookmarks(self, api, query: str) -> list[Bookmark]:
+        """Internal method: search bookmarks using the provided API client."""
+        # The UI promises literal, case-insensitive substrings. The backend
+        # accepts a regex; escape user input before crossing that boundary.
+        pattern = "(?i)" + re.escape(query.strip())
+        ids = await api.search_bookmarks(name=pattern)
+
+        bookmarks = []
+        for bookmark_id in ids:
+            try:
+                info = await api.get_bookmark_info(bookmark_id)
+            except APIError as error:
+                if error.code == 404:
+                    # Another request may have deleted this bookmark
+                    continue
+                raise
+            bookmarks.append(
+                Bookmark(
+                    id=info.id,
+                    name=info.name,
+                    snapshot_id=info.snapshot_id,
+                    file_id=info.file_id,
+                )
+            )
+
+        return sorted(
+            bookmarks,
+            key=lambda b: (b.name.casefold(), b.id),
+        )
+
+    async def _create_bookmark(
+        self,
+        api,
+        name: str,
+        snapshot_id: Optional[str],
+        file_id: Optional[str],
+    ) -> str:
+        """Internal method: create bookmark using the provided API client."""
+        if snapshot_id is not None and file_id is not None:
+            raise ValueError(
+                "A bookmark can only point to a snapshot or file, not both."
+            )
+        return await api.create_bookmark(
+            name, snapshot_id=snapshot_id, file_id=file_id
+        )
+
+    async def _get_bookmark_info(self, api, bookmark_id: str) -> Bookmark:
+        """Internal method: get bookmark info using the provided API client."""
+        info = await api.get_bookmark_info(bookmark_id)
+        return Bookmark(
+            id=info.id,
+            name=info.name,
+            snapshot_id=info.snapshot_id,
+            file_id=info.file_id,
+        )
+
+    async def _delete_bookmark(self, api, bookmark_id: str) -> None:
+        """Internal method: delete bookmark using the provided API client."""
+        await api.delete_bookmark(bookmark_id)
+
+    async def _update_bookmark(
+        self,
+        api,
+        bookmark_id: str,
+        name: Optional[str],
+        snapshot_id: Optional[str],
+        file_id: Optional[str],
+    ) -> Bookmark:
+        """Internal method: update bookmark using the provided API client."""
+        if snapshot_id is not None and file_id is not None:
+            raise ValueError(
+                "A bookmark can only point to a snapshot or file, not both."
+            )
+        info = await api.update_bookmark(
+            bookmark_id,
+            name=name,
+            snapshot_id=snapshot_id,
+            file_id=file_id,
+        )
+        return Bookmark(
+            id=info.id,
+            name=info.name,
+            snapshot_id=info.snapshot_id,
+            file_id=info.file_id,
+        )
 
     async def _load_archive(self, api, snapshot: Snapshot) -> ArchiveDocument:
         """Internal method: load archive using the provided API client."""
@@ -254,49 +544,68 @@ class ArchiveService(ArchiveServiceBase):
             url=self.base_url + page.url,
         )
 
-    def start_archive(self, url, *, crawl=None):
-        """Start a new archive capture, returning an ArchiveCapture object.
+    async def _get_snapshot_by_id(self, api, snapshot_id: str) -> Snapshot:
+        """Internal method: get snapshot by ID using the provided API client."""
+        info = await api.get_snapshot_info(snapshot_id)
+        timestamp = info.end_time or info.start_time
+        if timestamp is None:
+            raise InvalidArchiveResponse()
 
-        Args:
-            url: The URL to archive
-            crawl: Optional crawl configuration
+        archived_at = datetime.fromtimestamp(
+            timestamp.sec + timestamp.nsec / 1e9, timezone.utc
+        )
+        return Snapshot(
+            id=info.id,
+            url=info.url,
+            archived_at=archived_at,
+        )
 
-        Returns:
-            ArchiveCapture object that can be cancelled
-        """
-        return ArchiveCapture(self, url, crawl, str(uuid4()))
+    async def _get_file_info(self, api, file_id: str) -> FileInfo:
+        """Internal method: get file info using the provided API client."""
+        info = await api.get_file_info(file_id)
+        # Derive filename from URL path or use the file ID
+        filename = info.path.rstrip("/").rsplit("/", 1)[-1] or info.id
+        return FileInfo(
+            id=info.id,
+            snapshot_id=info.snapshot,
+            url=info.url,
+            filename=filename,
+        )
 
-    async def cancel_archive(self, job_id: str) -> bool:
-        """Cancel an active archive job.
+    async def _load_file(self, api, file_id: str) -> ArchiveDocument:
+        """Internal method: load file using the provided API client."""
+        # Get file metadata first
+        info = await api.get_file_info(file_id)
 
-        Args:
-            job_id: The job ID to cancel
+        # Get file content
+        response = await api.get_file_data(file_id)
+        if response.status_code != 200:
+            raise APIError(response.status_code, response.text)
 
-        Returns:
-            True if cancellation was successful, False if job not found
-        """
-        return await self._network("_cancel_archive", job_id)
+        return ArchiveDocument(
+            response.text,
+            url=self.base_url + info.url,
+        )
 
-    async def export_archive(self, options: str, destination: str) -> str:
-        """Export archive(s) to the specified destination.
+    async def _list_files(self, api, snapshot_id: str) -> list[FileInfo]:
+        """Internal method: list all files in a snapshot."""
+        info = await api.get_snapshot_info(snapshot_id)
+        file_ids = info.files
 
-        Args:
-            options: 'ALL' for all snapshots, or a specific snapshot ID
-            destination: Directory to export to
+        # Fetch file info for all files in parallel
+        file_infos = await asyncio.gather(
+            *(api.get_file_info(file_id) for file_id in file_ids)
+        )
 
-        Returns:
-            Path to the exported file
-        """
-        return await self._network("_export_archive", options, destination)
-
-    async def _create_snapshot(
-        self, api, url: str, crawl: Optional[dict] = None, job_id: str = None,
-        read_timeout: int = 150,
-    ) -> str:
-        """Internal method: create snapshot using the provided API client."""
-        if job_id is None:
-            return await api.create_snapshot(url, "GET", crawl=crawl)
-        return await api.create_snapshot(url, "GET", crawl=crawl, job_id=job_id)
+        return [
+            FileInfo(
+                id=info.id,
+                snapshot_id=info.snapshot,
+                url=info.url,
+                filename=info.path.rstrip("/").rsplit("/", 1)[-1] or info.id,
+            )
+            for info in file_infos
+        ]
 
     async def _cancel_archive(self, api, job_id: str) -> bool:
         """Internal method: cancel archive job.
@@ -311,7 +620,9 @@ class ArchiveService(ArchiveServiceBase):
                 await asyncio.sleep(0.1)
         return False
 
-    async def _export_archive(self, api, options: str, destination: str) -> str:
+    async def _export_archive(
+        self, api, options: str, destination: str
+    ) -> str:
         """Internal method: export archive using the provided API client."""
         res = await api.export_archive(options)
         filename = res.filename

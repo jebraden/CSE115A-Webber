@@ -36,7 +36,7 @@ QPushButton#savePageButton:hover, QPushButton#captureButton:hover { background: 
 QPushButton#savePageButton:pressed, QPushButton#captureButton:pressed { background: #414f35; border-color: #414f35; }
 QPushButton:disabled { color: #92928e; }
 QLineEdit { background: #f1f1ee; border: 1px solid #cececa; border-radius: 8px; padding: 8px 12px; selection-background-color: #d7dfc8; }
-QWidget#archivePanel { background: #f4f4f1; }
+QWidget#sidebarArchivesPage { background: #f4f4f1; }
 QLabel#archiveHeading { background: transparent; font-size: 18px; font-weight: 500; }
 QLabel#archiveCount, QLabel#snapshotDate, QLabel#offlineLabel, QLabel#previewLabel { background: transparent; color: #737370; font-size: 11px; }
 QListWidget { border: none; background: #f4f4f1; padding: 3px; outline: 0; }
@@ -613,83 +613,34 @@ QToolTip { background: #f8f8f6; color: #292929; border: 1px solid #cececa; borde
                <number>0</number>
               </property>
               <widget class="QWidget" name="sidebarArchivesPage">
-               <layout class="QHBoxLayout" name="horizontalLayout_2">
+               <layout class="QVBoxLayout" name="verticalLayout_3">
                 <item>
-                 <widget class="QWidget" name="archivePanel" native="true">
-                  <layout class="QVBoxLayout" name="archiveLayout">
-                   <property name="spacing">
-                    <number>8</number>
-                   </property>
-                   <property name="leftMargin">
-                    <number>0</number>
-                   </property>
-                   <property name="topMargin">
-                    <number>0</number>
-                   </property>
-                   <property name="rightMargin">
-                    <number>0</number>
-                   </property>
-                   <property name="bottomMargin">
-                    <number>0</number>
-                   </property>
-                   <item>
-                    <widget class="QLabel" name="archiveCount">
-                     <property name="text">
-                      <string>0 snapshots</string>
-                     </property>
-                    </widget>
-                   </item>
-                   <item>
-                    <widget class="QLineEdit" name="searchInput">
-                     <property name="accessibleName">
-                      <string>Search snapshots by URL</string>
-                     </property>
-                     <property name="placeholderText">
-                      <string>Search by URL…</string>
-                     </property>
-                     <property name="clearButtonEnabled">
-                      <bool>true</bool>
-                     </property>
-                    </widget>
-                   </item>
-                   <item>
-                    <widget class="QListWidget" name="snapshotList">
-                     <property name="mouseTracking">
-                      <bool>true</bool>
-                     </property>
-                     <property name="accessibleName">
-                      <string>Archived snapshots</string>
-                     </property>
-                    </widget>
-                   </item>
-                  </layout>
-                 </widget>
-                </item>
-               </layout>
-              </widget>
-              <widget class="QWidget" name="sidebarBookmarksPage">
-               <property name="enabled">
-                <bool>true</bool>
-               </property>
-               <layout class="QVBoxLayout" name="verticalLayout_2">
-                <item>
-                 <widget class="QLabel" name="bookmarkCount">
+                 <widget class="QLabel" name="archiveCount">
                   <property name="text">
-                   <string>0 bookmarks</string>
+                   <string>0 snapshots</string>
                   </property>
                  </widget>
                 </item>
                 <item>
-                 <widget class="QLineEdit" name="bookmarkSearch">
+                 <widget class="QLineEdit" name="searchInput">
+                  <property name="accessibleName">
+                   <string>Search snapshots by URL</string>
+                  </property>
                   <property name="placeholderText">
-                   <string>Search by name...</string>
+                   <string>Search by URL…</string>
+                  </property>
+                  <property name="clearButtonEnabled">
+                   <bool>true</bool>
                   </property>
                  </widget>
                 </item>
                 <item>
-                 <widget class="QListWidget" name="bookmarkList">
-                  <property name="enabled">
-                   <bool>false</bool>
+                 <widget class="QListWidget" name="snapshotList">
+                  <property name="mouseTracking">
+                   <bool>true</bool>
+                  </property>
+                  <property name="accessibleName">
+                   <string>Archived snapshots</string>
                   </property>
                  </widget>
                 </item>

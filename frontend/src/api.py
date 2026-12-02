@@ -904,7 +904,7 @@ class WebberAPI:
 
     def _parse_filename(
         self, content_disposition: str
-    ) -> str | None:  # just saw you can do that
+    ) -> str | None:
         match = re.search(EXPORT_FILENAME_PATTERN, content_disposition)
 
         if not match:

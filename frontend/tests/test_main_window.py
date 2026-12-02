@@ -1,13 +1,14 @@
 """Central-shell interaction tests; Chromium itself is tested by a GUI smoke run."""
 
+import asyncio
 from datetime import datetime, timezone
 from pathlib import Path
 import pytest
 from PySide6.QtCore import QCoreApplication, QEvent, QSettings
 from PySide6.QtWidgets import QApplication, QWidget
-from frontend.src.archive_service import MockArchiveService, Snapshot
+from frontend.src.archive_service import MockArchiveService, Snapshot, ArchiveDocument
 from frontend.src import main_window
-from .async_support import until
+from .async_support import until, run
 
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -387,6 +388,274 @@ def test_tab_close_icon_is_centered_and_closes_correct_tab_after_move(window):
     assert window._snapshot.id == "missing"
 
 
+# =============================================================================
+# _find_and_create_file_bookmark tests
+# =============================================================================
+
+
+class FileInfo:
+    """Simple data class representing file info for testing."""
+
+    def __init__(self, id, url, snapshot_id=None, filename=None):
+        self.id = id
+        self.url = url
+        self.snapshot_id = snapshot_id
+        self.filename = filename
+
+
+class FileBookmarkService:
+    """Mock service supporting file bookmark operations."""
+
+    def __init__(self, files=None, base_url="http://localhost:8080"):
+        self.files = files or []
+        self.base_url = base_url
+        self.created_bookmarks = []
+        self._bookmark_counter = 0
+
+    async def search_bookmarks(self, query):
+        return []
+
+    async def search_snapshots(self, query):
+        return []
+
+    async def list_files(self, snapshot_id):
+        return self.files
+
+    async def create_bookmark(self, name, *, snapshot_id=None, file_id=None):
+        self._bookmark_counter += 1
+        bookmark_id = f"bookmark-{self._bookmark_counter:03d}"
+        self.created_bookmarks.append(
+            {"name": name, "snapshot_id": snapshot_id, "file_id": file_id}
+        )
+        return bookmark_id
+
+
+def test_find_and_create_file_bookmark_matches_base_url_prefix(
+    app, monkeypatch, tmp_path
+):
+    """Test matching when URL starts with base_url."""
+    monkeypatch.setattr(main_window, "ArchiveViewer", ViewerDouble)
+    files = [
+        FileInfo(id="file-1", url="/data/snap-1/page.html"),
+        FileInfo(id="file-2", url="/data/snap-1/assets.css"),
+    ]
+    service = FileBookmarkService(files, "http://localhost:8080")
+    settings = QSettings(
+        str(tmp_path / "settings.ini"), QSettings.Format.IniFormat
+    )
+    win = main_window.MainWindow(service, demo=True, settings=settings)
+    try:
+        result = run(
+            app,
+            win._find_and_create_file_bookmark(
+                "Test Bookmark",
+                "snap-1",
+                "http://localhost:8080/data/snap-1/page.html",
+            ),
+        )
+        assert result == "bookmark-001"
+        assert len(service.created_bookmarks) == 1
+        assert service.created_bookmarks[0]["file_id"] == "file-1"
+    finally:
+        win.close()
+
+
+def test_find_and_create_file_bookmark_matches_relative_path(
+    app, monkeypatch, tmp_path
+):
+    """Test matching when URL is just the relative path."""
+    monkeypatch.setattr(main_window, "ArchiveViewer", ViewerDouble)
+    files = [
+        FileInfo(id="file-1", url="/data/snap-1/page.html"),
+        FileInfo(id="file-2", url="/data/snap-1/assets.css"),
+    ]
+    service = FileBookmarkService(files, "http://localhost:8080")
+    settings = QSettings(
+        str(tmp_path / "settings.ini"), QSettings.Format.IniFormat
+    )
+    win = main_window.MainWindow(service, demo=True, settings=settings)
+    try:
+        result = run(
+            app,
+            win._find_and_create_file_bookmark(
+                "Test Bookmark", "snap-1", "/data/snap-1/page.html"
+            ),
+        )
+        assert result == "bookmark-001"
+        assert service.created_bookmarks[0]["file_id"] == "file-1"
+    finally:
+        win.close()
+
+
+def test_find_and_create_file_bookmark_matches_exact_url(
+    app, monkeypatch, tmp_path
+):
+    """Test matching when file_url equals the full URL."""
+    monkeypatch.setattr(main_window, "ArchiveViewer", ViewerDouble)
+    files = [
+        FileInfo(id="file-1", url="http://example.org/data/page.html"),
+    ]
+    service = FileBookmarkService(files, "http://localhost:8080")
+    settings = QSettings(
+        str(tmp_path / "settings.ini"), QSettings.Format.IniFormat
+    )
+    win = main_window.MainWindow(service, demo=True, settings=settings)
+    try:
+        result = run(
+            app,
+            win._find_and_create_file_bookmark(
+                "Test Bookmark", "snap-1", "http://example.org/data/page.html"
+            ),
+        )
+        assert result == "bookmark-001"
+        assert service.created_bookmarks[0]["file_id"] == "file-1"
+    finally:
+        win.close()
+
+
+def test_find_and_create_file_bookmark_raises_on_no_match(
+    app, monkeypatch, tmp_path
+):
+    """Test that ValueError is raised when no file matches."""
+    import pytest
+
+    monkeypatch.setattr(main_window, "ArchiveViewer", ViewerDouble)
+    files = [
+        FileInfo(id="file-1", url="/data/snap-1/page.html"),
+    ]
+    service = FileBookmarkService(files, "http://localhost:8080")
+    settings = QSettings(
+        str(tmp_path / "settings.ini"), QSettings.Format.IniFormat
+    )
+    win = main_window.MainWindow(service, demo=True, settings=settings)
+    try:
+        with pytest.raises(
+            ValueError, match="Current page not found in snapshot"
+        ):
+            run(
+                app,
+                win._find_and_create_file_bookmark(
+                    "Test Bookmark", "snap-1", "/data/snap-1/nonexistent.html"
+                ),
+            )
+        assert len(service.created_bookmarks) == 0
+    finally:
+        win.close()
+
+
+def test_find_and_create_file_bookmark_returns_first_match(
+    app, monkeypatch, tmp_path
+):
+    """Test that only the first matching file is used."""
+    monkeypatch.setattr(main_window, "ArchiveViewer", ViewerDouble)
+    files = [
+        FileInfo(id="file-2", url="/data/snap-1/page.html"),
+        FileInfo(id="file-1", url="/data/snap-1/page.html"),  # Duplicate
+    ]
+    service = FileBookmarkService(files, "http://localhost:8080")
+    settings = QSettings(
+        str(tmp_path / "settings.ini"), QSettings.Format.IniFormat
+    )
+    win = main_window.MainWindow(service, demo=True, settings=settings)
+    try:
+        result = run(
+            app,
+            win._find_and_create_file_bookmark(
+                "Test Bookmark", "snap-1", "/data/snap-1/page.html"
+            ),
+        )
+        assert result == "bookmark-001"
+        assert (
+            service.created_bookmarks[0]["file_id"] == "file-2"
+        )  # First in list
+    finally:
+        win.close()
+
+
+def test_find_and_create_file_bookmark_matches_with_base_url_concatenation(
+    app, monkeypatch, tmp_path
+):
+    """Test matching when base_url + file_url matches the target URL."""
+    monkeypatch.setattr(main_window, "ArchiveViewer", ViewerDouble)
+    files = [
+        FileInfo(id="file-1", url="/page.html"),
+    ]
+    service = FileBookmarkService(files, "http://example.org/api")
+    settings = QSettings(
+        str(tmp_path / "settings.ini"), QSettings.Format.IniFormat
+    )
+    win = main_window.MainWindow(service, demo=True, settings=settings)
+    try:
+        # URL is base_url + file_url = "http://example.org/api/page.html"
+        result = run(
+            app,
+            win._find_and_create_file_bookmark(
+                "Test Bookmark", "snap-1", "http://example.org/api/page.html"
+            ),
+        )
+        assert result == "bookmark-001"
+        assert service.created_bookmarks[0]["file_id"] == "file-1"
+    finally:
+        win.close()
+
+
+def test_find_and_create_file_bookmark_strips_fragment(
+    app, monkeypatch, tmp_path
+):
+    """Test that fragments are stripped from URL before matching."""
+    monkeypatch.setattr(main_window, "ArchiveViewer", ViewerDouble)
+    files = [
+        FileInfo(id="file-1", url="/data/snap-1/page.html"),
+        FileInfo(id="file-2", url="/data/snap-1/assets.css"),
+    ]
+    service = FileBookmarkService(files, "http://localhost:8080")
+    settings = QSettings(
+        str(tmp_path / "settings.ini"), QSettings.Format.IniFormat
+    )
+    win = main_window.MainWindow(service, demo=True, settings=settings)
+    try:
+        # URL with fragment should match the file without fragment
+        result = run(
+            app,
+            win._find_and_create_file_bookmark(
+                "Test Bookmark",
+                "snap-1",
+                "http://localhost:8080/data/snap-1/page.html#section",
+            ),
+        )
+        assert result == "bookmark-001"
+        assert len(service.created_bookmarks) == 1
+        assert service.created_bookmarks[0]["file_id"] == "file-1"
+    finally:
+        win.close()
+
+
+def test_find_and_create_file_bookmark_strips_fragment_relative(
+    app, monkeypatch, tmp_path
+):
+    """Test that fragments are stripped for relative paths."""
+    monkeypatch.setattr(main_window, "ArchiveViewer", ViewerDouble)
+    files = [
+        FileInfo(id="file-1", url="/data/snap-1/page.html"),
+    ]
+    service = FileBookmarkService(files, "http://localhost:8080")
+    settings = QSettings(
+        str(tmp_path / "settings.ini"), QSettings.Format.IniFormat
+    )
+    win = main_window.MainWindow(service, demo=True, settings=settings)
+    try:
+        result = run(
+            app,
+            win._find_and_create_file_bookmark(
+                "Test Bookmark", "snap-1", "/data/snap-1/page.html#anchor"
+            ),
+        )
+        assert result == "bookmark-001"
+        assert service.created_bookmarks[0]["file_id"] == "file-1"
+    finally:
+        win.close()
+
+
 def test_export_button_open_file_explorer(window, monkeypatch):
     window._perform_export_task = Mock()
 
@@ -502,3 +771,189 @@ def test_export_fin_fail(window, monkeypatch):
 
     assert len(messages) == 1
     assert window.ui.exportButton.isEnabled()
+
+
+# =============================================================================
+# File bookmark race condition tests
+# =============================================================================
+
+class DelayedFileService(MockArchiveService):
+    """Mock service that delays file loading to simulate network latency."""
+
+    def __init__(self, snapshots=None, base_url="http://localhost:8080"):
+        super().__init__(snapshots, base_url=base_url)
+        self._file_load_event = asyncio.Event()
+        self._file_load_result = None
+
+    async def load_file(self, file_id: str) -> ArchiveDocument:
+        """Delay file loading until manually released."""
+        await self._file_load_event.wait()
+        if self._file_load_result is None:
+            raise FileNotFoundError(f"File not found: {file_id}")
+        return self._file_load_result
+
+    def release_file_load(self, document: ArchiveDocument):
+        """Release the delayed file load with the given document."""
+        self._file_load_result = document
+        self._file_load_event.set()
+
+
+def test_file_bookmark_tab_close_during_load(app, monkeypatch, tmp_path):
+    """Test that closing a tab during file bookmark load doesn't crash.
+
+    This tests the race condition where:
+    1. A file bookmark navigation is initiated
+    2. The tab is closed while the async load is pending
+    3. The async callback fires after tab closure
+    
+    Without the fix, this would raise a KeyError when accessing self._tabs.
+    """
+    monkeypatch.setattr(main_window, "ArchiveViewer", ViewerDouble)
+    
+    # Setup: Create a snapshot and service with delayed file loading
+    html = tmp_path / "page.html"
+    html.write_text("<h1>Original page</h1>")
+    
+    snapshots = [
+        Snapshot(
+            "snap-1", 
+            "https://example.org/page.html", 
+            datetime.now(timezone.utc), 
+            html
+        )
+    ]
+    
+    service = DelayedFileService(snapshots)
+    
+    # Add a file to the snapshot
+    file_id = service.add_file(
+        "snap-1", 
+        "/page.html", 
+        "<h1>Bookmarked file content</h1>"
+    )
+    
+    settings = QSettings(
+        str(tmp_path / "settings.ini"), QSettings.Format.IniFormat
+    )
+    
+    win = main_window.MainWindow(service, demo=True, settings=settings)
+    try:
+        # Wait for initial search to complete
+        until(app, lambda: win._search_request is None)
+        
+        # Open a snapshot in a tab
+        select(win, "snap-1")
+        
+        # Verify tab is open
+        assert "snap-1" in win._tabs
+        assert win.tab_bar.count() == 1
+        
+        # Create a bookmark for the file
+        bookmark_id = run(
+            app,
+            service.create_bookmark("Test", file_id=file_id)
+        )
+        
+        # Manually trigger file navigation (simulates clicking the bookmark)
+        file_info = run(
+            app,
+            service.get_file_info(file_id)
+        )
+        
+        # Call _navigate_viewer_to_file which starts the async task
+        win._navigate_viewer_to_file("snap-1", file_info)
+        
+        # Verify the async task is pending (_bookmark_nav_request is set)
+        assert win._bookmark_nav_request is not None
+        
+        # Close the tab while file loading is in progress
+        win.close_tab(0)
+        
+        # Verify tab is closed
+        assert "snap-1" not in win._tabs
+        assert win.tab_bar.count() == 0
+        
+        # Now simulate the async load completing (this would have crashed
+        # with KeyError before the fix)
+        document = ArchiveDocument(
+            "<h1>Bookmarked file content</h1>",
+            url="/page.html"
+        )
+        
+        # Get the request_id from the pending task
+        request_id = win._bookmark_nav_request
+        
+        # Release the delayed file load
+        service.release_file_load(document)
+        
+        # Process the event loop to let the callback fire
+        until(app, lambda: win._bookmark_nav_request is None)
+        
+        # If we get here without an exception, the test passes
+        # The fix prevents KeyError by checking if snapshot_id in self._tabs
+        assert win._tabs == {}  # Window is still in a clean state
+    finally:
+        win.close()
+
+
+def test_file_bookmark_tab_close_preserves_other_tabs(app, monkeypatch, tmp_path):
+    """Test that closing one tab during file load doesn't affect other tabs.
+
+    Verifies that the defensive check in _show_file properly handles
+    the case where the specific tab is closed but others remain open.
+    """
+    monkeypatch.setattr(main_window, "ArchiveViewer", ViewerDouble)
+    
+    # Setup with two snapshots
+    html1 = tmp_path / "page1.html"
+    html1.write_text("<h1>Page 1</h1>")
+    html2 = tmp_path / "page2.html"
+    html2.write_text("<h1>Page 2</h1>")
+    
+    snapshots = [
+        Snapshot("snap-1", "https://example.org/1", datetime.now(timezone.utc), html1),
+        Snapshot("snap-2", "https://example.org/2", datetime.now(timezone.utc), html2),
+    ]
+    
+    service = DelayedFileService(snapshots)
+    
+    # Add file to snap-1 (the one we'll close)
+    file_id = service.add_file("snap-1", "/page.html", "<h1>File content</h1>")
+    
+    settings = QSettings(
+        str(tmp_path / "settings.ini"), QSettings.Format.IniFormat
+    )
+    
+    win = main_window.MainWindow(service, demo=True, settings=settings)
+    try:
+        until(app, lambda: win._search_request is None)
+        
+        # Open both snapshots
+        select(win, "snap-1")
+        select(win, "snap-2")
+        
+        assert win.tab_bar.count() == 2
+        
+        # Start file navigation in snap-1
+        file_info = run(app, service.get_file_info(file_id))
+        win._navigate_viewer_to_file("snap-1", file_info)
+        
+        # Close snap-1 (but keep snap-2 open)
+        win.close_tab(0)
+        
+        # Verify snap-1 is closed but snap-2 remains
+        assert "snap-1" not in win._tabs
+        assert "snap-2" in win._tabs
+        assert win.tab_bar.count() == 1
+        
+        # Complete the file load (would crash with KeyError before fix)
+        document = ArchiveDocument("<h1>File content</h1>")
+        service.release_file_load(document)
+        
+        until(app, lambda: win._bookmark_nav_request is None)
+        
+        # Verify snap-2 is still intact
+        assert "snap-2" in win._tabs
+        assert win._snapshot.id == "snap-2"
+    finally:
+        win.close()
