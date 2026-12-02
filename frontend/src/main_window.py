@@ -282,7 +282,9 @@ class MainWindow(QMainWindow):
 
         # Initialize calendar view widget
         self._calendar_view = CalendarView(self._service)
-        self._calendar_view.snapshot_opened.connect(self._on_calendar_snapshot_opened)
+        self._calendar_view.snapshot_opened.connect(
+            self._on_calendar_snapshot_opened
+        )
         calendar_layout = QVBoxLayout(u.calendarPage)
         calendar_layout.setContentsMargins(0, 0, 0, 0)
         calendar_layout.addWidget(self._calendar_view)
@@ -307,12 +309,20 @@ class MainWindow(QMainWindow):
         u.crawlSameDomainCheck.toggled.connect(self._capture_input_changed)
         u.snapshotList.currentItemChanged.connect(self._select_item)
         u.snapshotList.itemChanged.connect(self._snapshot_check_changed)
-        u.selectSnapshotsButton.toggled.connect(self._set_snapshot_selection_mode)
+        u.selectSnapshotsButton.toggled.connect(
+            self._set_snapshot_selection_mode
+        )
         u.deleteSnapshotsButton.clicked.connect(self._delete_checked_snapshots)
-        self._delete_snapshot_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Backspace), u.snapshotList)
-        self._delete_snapshot_shortcut.setContext(Qt.ShortcutContext.WidgetShortcut)
+        self._delete_snapshot_shortcut = QShortcut(
+            QKeySequence(Qt.Key.Key_Backspace), u.snapshotList
+        )
+        self._delete_snapshot_shortcut.setContext(
+            Qt.ShortcutContext.WidgetShortcut
+        )
         self._delete_snapshot_shortcut.setAutoRepeat(False)
-        self._delete_snapshot_shortcut.activated.connect(self._delete_snapshots_from_shortcut)
+        self._delete_snapshot_shortcut.activated.connect(
+            self._delete_snapshots_from_shortcut
+        )
         u.pageButton.clicked.connect(self._show_content)
         u.rawButton.clicked.connect(self._show_content)
         u.openWindowButton.clicked.connect(
@@ -711,7 +721,9 @@ class MainWindow(QMainWindow):
             item.setData(Qt.ItemDataRole.UserRole, snapshot)
             if u.selectSnapshotsButton.isChecked():
                 item.setCheckState(
-                    Qt.CheckState.Checked if snapshot.id in checked_ids else Qt.CheckState.Unchecked
+                    Qt.CheckState.Checked
+                    if snapshot.id in checked_ids
+                    else Qt.CheckState.Unchecked
                 )
             item.setToolTip(f"{snapshot.url}\n{date}\nID: {snapshot.id}")
             item.setSizeHint(QSize(230, 96))
@@ -743,7 +755,9 @@ class MainWindow(QMainWindow):
         check_state = Qt.CheckState.Unchecked if active else None
         with QSignalBlocker(u.snapshotList):
             for row in range(u.snapshotList.count()):
-                u.snapshotList.item(row).setData(Qt.ItemDataRole.CheckStateRole, check_state)
+                u.snapshotList.item(row).setData(
+                    Qt.ItemDataRole.CheckStateRole, check_state
+                )
         self._update_delete_button()
 
     def _snapshot_check_changed(self, item):
@@ -762,7 +776,9 @@ class MainWindow(QMainWindow):
         if self._snapshot_range_anchor is None:
             current = snapshots.currentItem()
             self._snapshot_range_anchor = (
-                snapshots.row(current) if current is not None and current.isSelected() else row
+                snapshots.row(current)
+                if current is not None and current.isSelected()
+                else row
             )
         start, end = sorted((self._snapshot_range_anchor, row))
         with QSignalBlocker(snapshots):
@@ -775,11 +791,13 @@ class MainWindow(QMainWindow):
         if not self.ui.selectSnapshotsButton.isChecked():
             return []
         snapshots = self.ui.snapshotList
-        return list(dict.fromkeys(
-            snapshots.item(row).data(Qt.ItemDataRole.UserRole).id
-            for row in range(snapshots.count())
-            if snapshots.item(row).checkState() == Qt.CheckState.Checked
-        ))
+        return list(
+            dict.fromkeys(
+                snapshots.item(row).data(Qt.ItemDataRole.UserRole).id
+                for row in range(snapshots.count())
+                if snapshots.item(row).checkState() == Qt.CheckState.Checked
+            )
+        )
 
     def _update_delete_button(self):
         count = len(self._checked_snapshot_ids())
@@ -789,7 +807,9 @@ class MainWindow(QMainWindow):
             and self._delete_request is None
             and self.ui.snapshotList.isEnabled()
         )
-        button.setText(f"Delete selected ({count})" if count else "Delete selected")
+        button.setText(
+            f"Delete selected ({count})" if count else "Delete selected"
+        )
 
     def _delete_checked_snapshots(self):
         self._confirm_snapshot_deletion(self._checked_snapshot_ids())
@@ -814,11 +834,15 @@ class MainWindow(QMainWindow):
         count = len(snapshot_ids)
         noun = "snapshot" if count == 1 else "snapshots"
         dialog = QMessageBox(
-            QMessageBox.Icon.Warning, "Delete snapshots",
+            QMessageBox.Icon.Warning,
+            "Delete snapshots",
             f"Permanently delete {count} {noun}?",
-            QMessageBox.StandardButton.Cancel, self,
+            QMessageBox.StandardButton.Cancel,
+            self,
         )
-        delete_button = dialog.addButton("Delete", QMessageBox.ButtonRole.DestructiveRole)
+        delete_button = dialog.addButton(
+            "Delete", QMessageBox.ButtonRole.DestructiveRole
+        )
         dialog.setDefaultButton(QMessageBox.StandardButton.Cancel)
         dialog.exec()
         if dialog.clickedButton() is not delete_button:
@@ -828,7 +852,9 @@ class MainWindow(QMainWindow):
         self._delete_request = self._start_task(
             self._service.delete_snapshots(snapshot_ids),
             lambda request, _: self._snapshots_deleted(snapshot_ids),
-            lambda request, error: self._snapshot_delete_error(count, noun, error),
+            lambda request, error: self._snapshot_delete_error(
+                count, noun, error
+            ),
         )
         self._update_delete_button()
 
@@ -851,6 +877,7 @@ class MainWindow(QMainWindow):
             if window is not None:
                 window.close()
         self.search()
+        self._bookmark_sidebar.search()  # Refresh the list
         self.statusBar().showMessage(f"Deleted {count} {noun}.", 5000)
 
     def _select_item(self, item, _previous):
@@ -1323,7 +1350,10 @@ class MainWindow(QMainWindow):
     def eventFilter(self, obj, event):
         snapshots = self.ui.snapshotList
         if obj is snapshots.viewport():
-            if event.type() in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick):
+            if event.type() in (
+                QEvent.Type.MouseButtonPress,
+                QEvent.Type.MouseButtonDblClick,
+            ):
                 self._shift_clicked_snapshot = False
                 if (
                     event.button() == Qt.MouseButton.LeftButton
