@@ -700,6 +700,16 @@ QListWidget#snapshotList::indicator:checked { background: #566446; border-color:
        </widget>
       </item>
       <item>
+       <widget class="QPushButton" name="calendarButton">
+        <property name="text">
+         <string>Calendar</string>
+        </property>
+        <property name="checkable">
+         <bool>true</bool>
+        </property>
+       </widget>
+      </item>
+      <item>
        <widget class="QPushButton" name="statisticsButton">
         <property name="text">
          <string>Statistics</string>
@@ -1534,6 +1544,7 @@ QListWidget#snapshotList::indicator:checked { background: #566446; border-color:
         </item>
        </layout>
       </widget>
+      <widget class="QWidget" name="calendarPage"/>
       <widget class="QWidget" name="statisticsPage">
         <layout class="QVBoxLayout" name="statisticsPageLayout">
           <property name="leftMargin">
@@ -2102,6 +2113,7 @@ QListWidget#snapshotList::indicator:checked { background: #566446; border-color:
  </widget>
  <tabstops>
   <tabstop>archivesButton</tabstop>
+  <tabstop>calendarButton</tabstop>
   <tabstop>statisticsButton</tabstop>
   <tabstop>settingsButton</tabstop>
   <tabstop>savePageButton</tabstop>
