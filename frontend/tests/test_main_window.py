@@ -111,6 +111,34 @@ def test_search_keeps_open_tab_and_filters(window):
     assert window.ui.viewerStack.currentWidget() is window.ui.webPage
 
 
+def test_search_recovers_after_service_error(window, monkeypatch):
+    service = window._service
+
+    async def fail_search(query):
+        raise RuntimeError("Test failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(service, "search_snapshots", fail_search)
+        window.ui.searchInput.setText("example")
+        window.search()
+        until(QApplication.instance(), lambda: window._search_request is None)
+        assert window.ui.snapshotList.count() == 0
+        assert window.ui.archiveCount.text() == "Could not load archives"
+
+    window.ui.searchInput.clear()
+    window.search()
+    until(QApplication.instance(), lambda: window._search_request is None)
+    assert window.ui.snapshotList.count() == 2
+
+
+def test_empty_archive_message(window, monkeypatch):
+    monkeypatch.setattr(window._service, "search_snapshots", AsyncMock(return_value=[]))
+    window.search()
+    until(QApplication.instance(), lambda: window._search_request is None)
+    assert window.ui.snapshotList.count() == 0
+    assert window.ui.emptyMessage.text() == "No archived webpages yet."
+
+
 def test_popout_keeps_embedded_selection_and_reuses_window(window):
     select(window, "valid")
     selected = window._snapshot

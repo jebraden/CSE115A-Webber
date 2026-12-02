@@ -6,7 +6,8 @@ URL substring match (case-insensitive).
 
 import asyncio
 from pathlib import Path
-from typing import Optional, Sequence
+from collections.abc import Sequence
+from typing import Optional
 from uuid import uuid4
 import os
 
@@ -273,6 +274,12 @@ class MockArchiveService(ArchiveServiceBase):
         needle = query.strip().casefold()
         matches = [s for s in self._snapshots if needle in s.url.casefold()]
         return sorted(matches, key=lambda s: s.archived_at, reverse=True)
+
+    async def delete_snapshots(self, snapshot_ids: Sequence[str]) -> None:
+        removed = set(snapshot_ids)
+        self._snapshots = tuple(
+            snapshot for snapshot in self._snapshots if snapshot.id not in removed
+        )
 
     async def load_archive(self, snapshot: Snapshot) -> ArchiveDocument:
         """Load archived HTML from the snapshot's local path.
