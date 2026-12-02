@@ -43,12 +43,10 @@ class Ui_StatisticsWidget(object):
         self.custom_period_box.setEnabled(False)
         self.horizontalLayout_2 = QHBoxLayout(self.custom_period_box)
         self.horizontalLayout_2.setObjectName(u"horizontalLayout_2")
-        self.startLayout = QHBoxLayout()
-        self.startLayout.setObjectName(u"startLayout")
         self.custom_start_label = QLabel(self.custom_period_box)
         self.custom_start_label.setObjectName(u"custom_start_label")
 
-        self.startLayout.addWidget(self.custom_start_label)
+        self.horizontalLayout_2.addWidget(self.custom_start_label)
 
         self.verticalLayout_3 = QVBoxLayout()
         self.verticalLayout_3.setObjectName(u"verticalLayout_3")
@@ -65,26 +63,20 @@ class Ui_StatisticsWidget(object):
 
         self.custom_start_check = QCheckBox(self.custom_period_box)
         self.custom_start_check.setObjectName(u"custom_start_check")
-        sizePolicy2 = QSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
-        sizePolicy2.setHorizontalStretch(0)
-        sizePolicy2.setVerticalStretch(0)
-        sizePolicy2.setHeightForWidth(self.custom_start_check.sizePolicy().hasHeightForWidth())
-        self.custom_start_check.setSizePolicy(sizePolicy2)
 
         self.verticalLayout_3.addWidget(self.custom_start_check)
 
 
-        self.startLayout.addLayout(self.verticalLayout_3)
+        self.horizontalLayout_2.addLayout(self.verticalLayout_3)
 
+        self.horizontalSpacer_2 = QSpacerItem(20, 17, QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Minimum)
 
-        self.horizontalLayout_2.addLayout(self.startLayout)
+        self.horizontalLayout_2.addItem(self.horizontalSpacer_2)
 
-        self.endLayout = QHBoxLayout()
-        self.endLayout.setObjectName(u"endLayout")
         self.custom_end_label = QLabel(self.custom_period_box)
         self.custom_end_label.setObjectName(u"custom_end_label")
 
-        self.endLayout.addWidget(self.custom_end_label)
+        self.horizontalLayout_2.addWidget(self.custom_end_label)
 
         self.verticalLayout_4 = QVBoxLayout()
         self.verticalLayout_4.setObjectName(u"verticalLayout_4")
@@ -98,35 +90,32 @@ class Ui_StatisticsWidget(object):
 
         self.custom_end_check = QCheckBox(self.custom_period_box)
         self.custom_end_check.setObjectName(u"custom_end_check")
-        sizePolicy2.setHeightForWidth(self.custom_end_check.sizePolicy().hasHeightForWidth())
-        self.custom_end_check.setSizePolicy(sizePolicy2)
 
         self.verticalLayout_4.addWidget(self.custom_end_check)
 
 
-        self.endLayout.addLayout(self.verticalLayout_4)
+        self.horizontalLayout_2.addLayout(self.verticalLayout_4)
 
+        self.horizontalSpacer = QSpacerItem(20, 20, QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Minimum)
 
-        self.horizontalLayout_2.addLayout(self.endLayout)
+        self.horizontalLayout_2.addItem(self.horizontalSpacer)
 
-        self.dataPointsLayout = QHBoxLayout()
-        self.dataPointsLayout.setObjectName(u"dataPointsLayout")
         self.data_points_label = QLabel(self.custom_period_box)
         self.data_points_label.setObjectName(u"data_points_label")
 
-        self.dataPointsLayout.addWidget(self.data_points_label)
+        self.horizontalLayout_2.addWidget(self.data_points_label)
 
         self.data_points_spin = QSpinBox(self.custom_period_box)
         self.data_points_spin.setObjectName(u"data_points_spin")
+        sizePolicy2 = QSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+        sizePolicy2.setHorizontalStretch(0)
+        sizePolicy2.setVerticalStretch(0)
         sizePolicy2.setHeightForWidth(self.data_points_spin.sizePolicy().hasHeightForWidth())
         self.data_points_spin.setSizePolicy(sizePolicy2)
         self.data_points_spin.setMinimum(1)
         self.data_points_spin.setMaximum(2147483647)
 
-        self.dataPointsLayout.addWidget(self.data_points_spin)
-
-
-        self.horizontalLayout_2.addLayout(self.dataPointsLayout)
+        self.horizontalLayout_2.addWidget(self.data_points_spin)
 
 
         self.gridLayout.addWidget(self.custom_period_box, 1, 1, 1, 5)
