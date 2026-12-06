@@ -5,8 +5,15 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 
+VIDEO_PLAYBACK_HOST = "webber-playback.invalid"
+
+
 async def convert_mp4_to_webm(source: Path, destination: Path) -> None:
-    """Publish a VP8/Opus copy only after FFmpeg has finished successfully."""
+    """Create a WebM copy with VP8 video and Opus audio, if audio is present.
+
+    WebM is the container. VP8 is the video codec, and Opus is the audio codec.
+    Publish the copy only after FFmpeg has finished successfully.
+    """
     destination.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=destination.parent) as directory:
         output = Path(directory) / "video.webm"

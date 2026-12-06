@@ -16,6 +16,7 @@ from types import UnionType
 from urllib.parse import urlencode, unquote, urlsplit, parse_qs
 from .archive_job import ArchiveJob, ArchiveJobs
 from .scraping.scraper import PageScraper, HyperlinkRules
+from .scraping.video import VIDEO_PLAYBACK_HOST
 from .paths import BASE_DIR, DB_PATH
 from playwright.async_api import TimeoutError as ScrapeTimeout
 from typing import BinaryIO
@@ -516,19 +517,40 @@ class RequestManager:
         row = None
         try:
             with self.db:
-                row = self.db.execute(
-                    f"""
-                    SELECT {self._file_params()}
-                    FROM files
-                    WHERE snapshot_id = ?
-                        AND protocol = ?
-                        AND host = ?
-                        AND port = ?
-                        AND remote_path = ?
-                        AND request_parameters = jsonb(?)
-                    """,
-                    query_values,
-                ).fetchone()  # There should only be one archive for this exact situation
+                if (
+                    protocol == "https"
+                    and host == VIDEO_PLAYBACK_HOST
+                    and port == 443
+                    and remote_path.endswith(".webm")
+                    and not params
+                ):
+                    file_id = remote_path.removeprefix("/").removesuffix(".webm")
+                    row = self.db.execute(
+                        """
+                        SELECT copy.file_id AS id, copy.on_disk_path,
+                               '{"content-type": ["video/webm"]}' AS response_headers,
+                               200 AS response_code
+                        FROM video_playback_copies AS copy
+                        JOIN files ON files.id = copy.file_id
+                        WHERE files.snapshot_id = ? AND copy.file_id = ?
+                        """,
+                        (snapshot_id, file_id),
+                    ).fetchone()
+                if row is None:
+                    # Also serves playback URLs from older development snapshots.
+                    row = self.db.execute(
+                        f"""
+                        SELECT {self._file_params()}
+                        FROM files
+                        WHERE snapshot_id = ?
+                            AND protocol = ?
+                            AND host = ?
+                            AND port = ?
+                            AND remote_path = ?
+                            AND request_parameters = jsonb(?)
+                        """,
+                        query_values,
+                    ).fetchone()
         except Exception as e:
             logger.warning(
                 f"Encountered unexpected error searching for a file by url: {e}"

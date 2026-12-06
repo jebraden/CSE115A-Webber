@@ -193,6 +193,17 @@ def _count_leading_upwards(parts: list[PathComponent]) -> int:
 class URLRelativizer(URLRewriter):
     """URLRewriter that relativizes URLs."""
 
+    def __init__(
+        self,
+        document_url: str,
+        *,
+        video_sources: dict[str, str] | None = None,
+        media_base: str | None = None,
+    ):
+        super().__init__(document_url)
+        self.video_sources = video_sources or {}
+        self.media_base = media_base or document_url
+
     def _get_split_result_port(
         self,
         parsed: urllib.parse.SplitResult,
@@ -473,6 +484,8 @@ class HTMLRewriteRule(NamedTuple):
     rewriters: dict[str, HTMLAttributeRewriter] = {}
     # Whether to remove this tag entirely
     remove: bool = False
+    # Optional tag-level rewrite before individual URL attributes are rewritten
+    rewrite_tag: Callable[[Tag, URLRewriter], None] | None = None
 
     def matches(self, tag: Tag) -> bool:
         """Test if a tag matches this rule.
@@ -495,10 +508,12 @@ class HTMLRewriteRule(NamedTuple):
         tag -- the tag to rewrite
         url_rewriter -- the URLRewriter to use to rewrite the tags
         """
-        assert not self.remove or not self.rewriters
+        assert not self.remove or not (self.rewriters or self.rewrite_tag)
         if self.remove:
             tag.decompose()
         else:
+            if self.rewrite_tag is not None:
+                self.rewrite_tag(tag, url_rewriter)
             for attr, value in tag.attrs.items():
                 if attr in self.rewriters:
                     new_value = self.rewriters[attr](
@@ -550,6 +565,26 @@ class HTMLRewriter(NamedTuple):
         return HTMLRewriter(d)
 
 
+def rewrite_video_source(tag: Tag, rewriter: URLRewriter) -> None:
+    """Replace a video source with its generated playback copy when available."""
+    if not isinstance(rewriter, URLRelativizer) or not rewriter.video_sources:
+        return
+    if tag.name == "source" and getattr(tag.parent, "name", None) != "video":
+        return
+    src = tag.get("src")
+    if not isinstance(src, str):
+        return
+
+    original, fragment = urllib.parse.urldefrag(
+        urllib.parse.urljoin(rewriter.media_base, src)
+    )
+    playback = rewriter.video_sources.get(original)
+    if playback is not None:
+        tag["src"] = playback + ("#" + fragment if fragment else "")
+        if tag.name == "source":
+            tag["type"] = "video/webm"
+
+
 REWRITER = HTMLRewriter.compile(
     # Elements to remove
     HTMLRewriteRule("base", remove=True),
@@ -588,6 +623,7 @@ REWRITER = HTMLRewriter.compile(
     # Video and Picture
     HTMLRewriteRule(
         "video",
+        rewrite_tag=rewrite_video_source,
         rewriters={
             "poster": identity_attribute_rewriter,
             "src": identity_attribute_rewriter,
@@ -595,6 +631,7 @@ REWRITER = HTMLRewriter.compile(
     ),
     HTMLRewriteRule(
         "source",
+        rewrite_tag=rewrite_video_source,
         rewriters={
             "src": identity_attribute_rewriter,
             "srcset": srcset_attribute_rewriter,
@@ -661,30 +698,24 @@ REWRITER = HTMLRewriter.compile(
 )
 
 
-def relativize_html(text: str, url: str, *, video_sources: dict[str, str] | None = None) -> str:
+def relativize_html(
+    text: str, url: str, *, video_sources: dict[str, str] | None = None
+) -> str:
     """Normalize all URls in an HTML.
 
     This will handle embedded CSS and SVG data in the HTML file.
 
     Arguments:
     text -- the HTML document to process
-    url -- the orignal URL the document was received from
+    url -- the original URL the document was received from
+    video_sources -- optional mapping from original video URLs to WebM playback URLs
 
     Return: the relativized text
     """
     soup = BeautifulSoup(text, "html.parser", multi_valued_attributes=False)
-    rewriter = URLRelativizer(url)
-    if video_sources:
-        base_tag = soup.find("base", href=True)
-        media_base = urllib.parse.urljoin(url, base_tag["href"]) if base_tag else url
-        for tag in soup.select("video[src], video > source[src]"):
-            source = urllib.parse.urljoin(media_base, tag["src"])
-            original, fragment = urllib.parse.urldefrag(source)
-            playback = video_sources.get(original)
-            if playback is not None:
-                tag["src"] = playback + ("#" + fragment if fragment else "")
-                if tag.name == "source":
-                    tag["type"] = "video/webm"
+    base_tag = soup.find("base", href=True) if video_sources else None
+    media_base = urllib.parse.urljoin(url, base_tag["href"]) if base_tag else url
+    rewriter = URLRelativizer(url, video_sources=video_sources, media_base=media_base)
     for tag in soup.find_all():
         REWRITER.rewrite(tag, rewriter)
         if not tag.decomposed and "style" in tag.attrs:

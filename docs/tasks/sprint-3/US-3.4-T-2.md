@@ -27,6 +27,7 @@ so those two formats define this task's required coverage.
 ## Specs
 
 - After Task 3.4.1 saves a complete H.264 MP4, use FFmpeg to generate a VP8 WebM playback copy. If the source has audio, encode its audio track as Opus.
+- Track the generated WebM separately from the original capture record and serve it through the existing offline replay endpoint.
 - Resolve the archived page's video reference to the local WebM copy only after conversion succeeds. A saved WebM is used directly.
 - Open a saved snapshot through Webber's archive viewer and play the archived video offline using the HTML video controls.
 - If FFmpeg is unavailable or conversion fails, log a warning that a playback copy could not be created. Keep the original file and video reference, and discard any incomplete output. The surrounding archived page remains usable.
