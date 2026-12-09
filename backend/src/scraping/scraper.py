@@ -11,6 +11,10 @@ import sqlite3
 import shutil
 import logging
 import httpx
+from contextlib import suppress
+from pathlib import Path
+
+from .video import VIDEO_PLAYBACK_HOST, convert_mp4_to_webm
 
 from tld import get_tld
 from datetime import datetime
@@ -99,6 +103,7 @@ class PageScraper:
             set() if video_recovery_attempts is None else video_recovery_attempts
         )
         self.saved_resources = dict()
+        self.video_sources: dict[str, str] = {}
         self.style_sheets = set()
         self.req_metadata = dict()
         self.tasks = []
@@ -380,12 +385,6 @@ class PageScraper:
 
         self.saved_urls.add(url)
 
-        # keep track of this so that we dont need to dig into the DB later when we need to relativize everything
-        self.saved_resources[url] = {
-            "path": local_path,
-            "content_type": content_type,
-        }
-
         headers = {}
         response_headers = (
             download.headers.multi_items()
@@ -414,8 +413,9 @@ class PageScraper:
             )
             return
 
+        file_id = str(uuid.uuid4())
         values = (
-            str(uuid.uuid4()),
+            file_id,
             self.snap_id,
             local_path,
             file_size,
@@ -445,6 +445,12 @@ class PageScraper:
             """,
             values,
         )
+        self.saved_resources[url] = {
+            "file_id": file_id,
+            "path": local_path,
+            "content_type": content_type,
+            "response_status": response_status,
+        }
 
     async def _download_page(
         self,
@@ -472,6 +478,7 @@ class PageScraper:
         original_caller = snap_id is None
         if original_caller:
             self.video_recovery_attempts.clear()
+            self.video_sources.clear()
             self.snap_id = str(uuid.uuid4())
             self.snapshot_url = url
             self.db.execute(
@@ -517,6 +524,7 @@ class PageScraper:
                 drain_start = time.monotonic()
                 await self._drain_tasks()
                 logger.info("Resource drain for %s took %.2fs", url, time.monotonic() - drain_start)
+                await self.prepare_video_playback()
                 self.rewrite_resource_paths()
             finally:
                 for task in self.tasks:
@@ -631,6 +639,7 @@ class PageScraper:
                 defer_commit=self.defer_commit,
                 video_recovery_attempts=self.video_recovery_attempts,
             )
+            scraper.video_sources = self.video_sources
             res = await scraper.archive_page(
                 url,
                 headers,
@@ -729,6 +738,32 @@ class PageScraper:
         content = content_type.split(";", 1)[0].strip().lower()
         return EXTENSION_MAP.get(content, None)
 
+    async def prepare_video_playback(self):
+        """Link generated WebM copies to their original capture records."""
+        for url, resource in self.saved_resources.items():
+            mime = resource["content_type"].split(";", 1)[0].strip().lower()
+            if mime != "video/mp4" or resource["response_status"] not in (200, 206):
+                continue
+            if url in self.video_sources:
+                continue
+
+            source = Path(resource["path"])
+            filename = resource["file_id"] + ".webm"
+            destination = Path(self.base_dir) / "https" / VIDEO_PLAYBACK_HOST / filename
+            try:
+                await convert_mp4_to_webm(source, destination)
+                self.db.execute(
+                    "INSERT INTO video_playback_copies (file_id, on_disk_path) VALUES (?, ?)",
+                    (resource["file_id"], str(destination)),
+                )
+            except (OSError, TimeoutError, ValueError, sqlite3.Error) as error:
+                with suppress(OSError):
+                    destination.unlink(missing_ok=True)
+                logger.warning("Could not create WebM playback copy for %s: %s", url, error)
+                continue
+
+            self.video_sources[url] = f"https://{VIDEO_PLAYBACK_HOST}/{filename}"
+
     def rewrite_resource_paths(self):
         for url, resource in self.saved_resources.items():
             path = resource["path"]
@@ -750,9 +785,11 @@ class PageScraper:
             try:
                 if html_flag:
                     # Should I account for not utf-8?
-                    contents = relativize_html(
-                        contents.decode("utf-8", errors="replace"), url
-                    )
+                    contents = contents.decode("utf-8", errors="replace")
+                    if self.video_sources:
+                        contents = relativize_html(contents, url, video_sources=self.video_sources)
+                    else:
+                        contents = relativize_html(contents, url)
                 else:
                     contents = relativize_stylesheet(contents, url)
             except Exception as e:

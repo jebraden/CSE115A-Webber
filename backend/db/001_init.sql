@@ -44,6 +44,16 @@ FOREIGN KEY (snapshot_id) REFERENCES snapshots (id)
     ON DELETE SET NULL
 ) WITHOUT ROWID;
 
+-- Generated media used for replay. The files table records capture responses.
+CREATE TABLE IF NOT EXISTS video_playback_copies (
+file_id TEXT PRIMARY KEY,
+on_disk_path TEXT NOT NULL,
+
+FOREIGN KEY (file_id) REFERENCES files (id)
+    ON UPDATE CASCADE
+    ON DELETE CASCADE
+) WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS bookmarks (
 -- ID of this bookmark
 id TEXT PRIMARY KEY,

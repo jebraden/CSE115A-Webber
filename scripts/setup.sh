@@ -40,6 +40,15 @@ for module; do
     set +x
 
     if [ "${module}" = "backend" ]; then
+        if ! command -v ffmpeg >/dev/null 2>&1; then
+            if [ "$(uname -s)" = "Darwin" ] && command -v brew >/dev/null 2>&1; then
+                echo "Installing FFmpeg for archived video playback..."
+                brew install ffmpeg
+            else
+                echo "FFmpeg is required for MP4-to-WebM conversion. Install the ffmpeg system package and make it available on PATH." >&2
+            fi
+        fi
+
         echo "Installing Playwright Chromium..."
         playwright install chromium
     fi
